@@ -1,0 +1,6 @@
+exclude AGENTS.md
+prune .agents
+prune .github
+prune output
+prune tests
+global-exclude *.py[cod] *.log

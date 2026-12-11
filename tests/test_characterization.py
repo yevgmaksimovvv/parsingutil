@@ -6,7 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from crawler import SiteCrawler, has_file_extension, resolve_site_code, url_to_file_path
+from parsingutil.coordinator import SiteCrawler
+from parsingutil.extraction import extract_content, extract_title
+from parsingutil.urls import extract_links, has_file_extension
+from parsingutil.persistence import load_registry, save_registry, resolve_site_code, url_to_file_path
 
 
 @pytest.fixture
@@ -27,24 +30,23 @@ def crawler(tmp_path):
     ("raw-md", ("# Raw", "md")),
     ("filtered-md", ("# Filtered", "md")),
 ])
-def test_extraction_formats(crawler, format_name, expected):
-    crawler.content_format = format_name
+def test_extraction_formats(format_name, expected):
     result = SimpleNamespace(html="<h1>Title</h1>",
                              markdown=SimpleNamespace(raw_markdown="# Raw", fit_markdown="# Filtered"))
-    assert crawler._extract_content(result) == expected
+    assert extract_content(result, format_name) == expected
 
 
-def test_title_metadata_and_html(crawler):
-    assert crawler._extract_title(SimpleNamespace(metadata={"title": " Название "})) == "Название"
-    assert crawler._extract_title(SimpleNamespace(html="<title> Local title </title>")) == "Local title"
+def test_title_metadata_and_html():
+    assert extract_title(SimpleNamespace(metadata={"title": " Название "})) == "Название"
+    assert extract_title(SimpleNamespace(html="<title> Local title </title>")) == "Local title"
 
 
-def test_links(crawler):
+def test_links():
     result = SimpleNamespace(links={"internal": [
         {"href": "/guide"}, {"href": "/guide"}, {"href": "https://example.test/other"},
         {"href": "https://external.test/"}, {"href": "/manual.PDF"}, {"href": None}
     ]})
-    assert crawler._extract_links(result, "https://example.test/") == [
+    assert extract_links(result, "https://example.test/", "example.test") == [
         "/guide", "https://example.test/other"]
     assert has_file_extension("https://example.test/manual.PDF?x=1", {"pdf"})
     assert not has_file_extension("https://example.test/guide", {"pdf"})
@@ -63,8 +65,8 @@ def test_registry_round_trip(crawler):
     record = {"hash": "abc", "last_crawled": "2026-01-01T00:00:00",
               "path": str(Path(crawler.site_output_dir) / "данные.md")}
     crawler.registry[url] = record
-    crawler._save_registry()
-    assert crawler._load_registry() == {url: record}
+    save_registry(crawler.registry_path, crawler.registry, crawler.logger)
+    assert load_registry(crawler.registry_path, crawler.logger) == {url: record}
     assert json.loads(Path(crawler.registry_path).read_text(encoding="utf-8")) == {url: record}
 
 

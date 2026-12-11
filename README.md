@@ -1,86 +1,86 @@
-# Скрипт для обхода сайта с crawl4ai
+# parsingutil
 
-Обходит сайт и сохраняет контент страниц в .md файлы для дальнейшего использования в AI.
+Collect website pages into local Markdown or HTML datasets with source metadata.
+The crawler follows discovered internal links in breadth-first order, using
+Crawl4AI and Chromium for rendering.
 
-**Особенности:**
-- Обход только в пределах указанного домена (BFS)
-- Древовидная структура файлов, отражающая URL
-- Логирование и статистика
-- Автоматическое фильтрование нерелевантного контента
+## Installation
 
-## Установка
+The initial package targets Python 3.11 and 3.12 with Crawl4AI 0.9.4.
+Create a virtual environment and install from the repository root:
 
-```bash
-pip install -r requirements.txt
-crawl4ai-setup
-playwright install chromium
+```sh
+python -m venv .venv
+# Activate the virtual environment before running the remaining commands.
+python -m pip install .
+python -m playwright install chromium
 ```
 
-## Использование
+On Linux, use `python -m playwright install --with-deps chromium` to install
+the browser and system dependencies. CI targets Ubuntu 24.04; other operating
+systems are not verified. The legacy `python crawler.py` command works after
+package installation, as does `pip install -r requirements.txt`.
 
-```bash
-python crawler.py -u <URL> [-s <SITE_CODE>] [-m <MAX_PAGES>] [-o <OUTPUT_DIR>]
+## Usage
+
+```sh
+parsingutil --base-url https://example.com --max-pages 10
+parsingutil -u https://example.com -s example -m 100 -o ./results -f html
 ```
 
-### Аргументы
+| Option | Default | Description |
+| --- | --- | --- |
+| `-u, --base-url` | Required | Starting URL |
+| `-s, --site-code` | Domain | Dataset directory, file and log prefix |
+| `-m, --max-pages` | 50 | Maximum visited pages |
+| `-f, --content-format` | filtered-md | filtered-md, raw-md or html |
+| `--page-timeout` | 60 | Page timeout in seconds |
+| `--ignore-robots` | False | Disable robots.txt checking |
+| `-o, --output-dir` | ./output | Dataset root |
 
-- `-u, --base-url` — стартовый URL сайта (обязательно)
-- `-s, --site-code` — необязательный ярлык для имени папки/лога и префикса файлов; если не указано, берется домен сайта
-- `-m, --max-pages` — максимум страниц (по умолчанию: 50)
-- `-o, --output-dir` — директория для сохранения (по умолчанию: `./output`)
+## Output
 
-**Примечание:** `site-code` — это просто название, которое вы придумываете сами. Если параметр не передан, в качестве имени папки/лога и префикса файлов используется домен сайта.
-
-### Примеры
-
-```bash
-# Тестовый запуск без собственного имени (имя берется из домена)
-python crawler.py -u https://example.com -m 10
-
-# Полный обход с именем "example"
-python crawler.py -u https://example.com -s example -m 100 -o ./results
-
-# Реальный пример (имя можно выбрать любое или не указывать)
-python crawler.py -u https://mysite.com -s mysite -m 50
-```
-
-## Формат выходных файлов
-
-Все файлы сохраняются в одну папку с уникальными именами. Папка внутри `output` берется из домена сайта:
-
-```
+```text
 output/
-  <domain_или_site-code>/
-    <name>_index_<hash>.md
-    <name>_about_<hash>.md
-    <name>_article_<hash>.md
+  example/
+    example_index_<url-hash>.md
+    example_about_<url-hash>.md
+    registry.json
+  logs/
+    example.log
 ```
 
-Каждый файл начинается с метаданных (URL и заголовок):
+Files are flat within the dataset folder, not a URL directory tree.
+File names include a site code, the last path component and a truncated
+MD5 of the URL. Markdown starts with the existing URL/title metadata
+envelope; HTML uses a comment. The registry maps normalized URLs to
+`hash` (SHA-256 of the entire stored file), `last_crawled` and `path`.
+Matching hashes are treated as unchanged. The crawler prints statistics and
+writes DEBUG logs to the log file.
 
-```markdown
----
-URL: https://example.com/about
-Заголовок: О нас
----
+## Known limitations
 
-[Содержимое страницы в markdown...]
+This initial package preserves legacy crawl and storage behavior.
+Use trusted sites and safe site codes; path containment, atomic writes,
+missing artifact verification, HTTP status and redirect scope, fresh fetches,
+and accurate failure/format reporting are tracked in #5–#7.
+Filtered Markdown can fall back to raw Markdown (and vice versa).
+The registry is not transactional, and cached content may be reused.
+A completed run does not guarantee complete dataset coverage.
+
+## Development
+
+The package separates CLI, crawl coordination, URL policy, acquisition,
+extraction and persistence. The tests use a local HTTP server; no public site
+or API key is required.
+
+```sh
+python -m pip install -e .
+python -m pip install pytest==8.4.2 build==1.3.0
+python -m pytest -m "not browser"
+python -m pytest -m browser
+python -m build
 ```
 
-Имена файлов формируются на основе:
-- Префикс `site-code` или домен
-- Последняя часть пути URL
-- Хеш URL для уникальности
-
-## Логирование
-
-Логи сохраняются в `output/logs/<имя>.log` (уровень DEBUG), где `<имя>` — переданный `site-code` или домен. В консоль выводится информация уровня INFO.
-
-## Статистика
-
-По завершении обхода выводится статистика:
-- Количество обработанных страниц (успешно/ошибки)
-- Количество сохраненных файлов
-- Найдено/добавлено ссылок
-- Время работы
-- Типы ошибок
+The browser test requires Chromium installed as described above.
+No release or publication is part of this package setup.
