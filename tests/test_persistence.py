@@ -422,3 +422,117 @@ def test_valid_legacy_relative_path(dataset, tmp_path, monkeypatch):
     assert storage.load_registry(str(registry_path), LOGGER)[URL] == entry
     assert persist(dataset) == (True, relative)
     assert Path(relative).read_text() == "Пример данных"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory fsync contract")
+@pytest.mark.parametrize("entry_point", ["prepare_output", "url_to_file_path"])
+def test_directory_creation_sync_order(tmp_path, monkeypatch, entry_point):
+    root = tmp_path / "new-parent" / "output"
+    site = root / "example.test"
+    events = []
+    real_mkdir = Path.mkdir
+    real_sync = storage._sync_directory
+
+    def mkdir(path, *args, **kwargs):
+        existed = path.exists()
+        result = real_mkdir(path, *args, **kwargs)
+        if not existed:
+            events.append(("mkdir", path))
+        return result
+
+    def sync(directory):
+        real_sync(directory)
+        events.append(("sync", directory))
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    monkeypatch.setattr(storage, "_sync_directory", sync)
+    if entry_point == "prepare_output":
+        storage.prepare_output(str(root), site.name)
+        created = [root.parent, root, site, root / "logs"]
+    else:
+        storage.url_to_file_path(URL, site.name, str(site))
+        created = [root.parent, root, site]
+
+    for index, path in enumerate(created):
+        made = events.index(("mkdir", path))
+        synced = events.index(("sync", path.parent), made + 1)
+        if index + 1 < len(created):
+            assert synced < events.index(("mkdir", created[index + 1]))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory fsync contract")
+@pytest.mark.parametrize("failed_parent", ["existing", "new-parent", "output"])
+def test_first_dataset_parent_sync_failure(tmp_path, monkeypatch, failed_parent):
+    from parsingutil.cli import main
+    from parsingutil import coordinator
+
+    root = tmp_path / "new-parent" / "output"
+    site = root / "example.test"
+    failing = {"existing": tmp_path, "new-parent": root.parent, "output": root}[failed_parent]
+    real_sync = storage._sync_directory
+    entered_crawl = False
+
+    async def run_crawl(self):
+        nonlocal entered_crawl
+        entered_crawl = True
+
+    def fail_sync(directory):
+        if directory == failing:
+            raise OSError("injected parent fsync failure")
+        real_sync(directory)
+
+    monkeypatch.setattr(coordinator.SiteCrawler, "_run_crawl", run_crawl)
+    monkeypatch.setattr(sys, "argv", ["parsingutil", "-u", URL, "-s", site.name,
+                                      "-o", str(root), "--ignore-robots"])
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "_sync_directory", fail_sync)
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert exc.value.code == 1
+
+    assert not entered_crawl
+    assert not (site / "registry.json").exists()
+    assert not list(site.glob("*.md"))
+    assert not (site / ".pending.json").exists()
+
+    # mkdir may have succeeded before fsync failed. The next preparation
+    # must not mistake the existing entry for a durable one.
+    seen = []
+
+    def record_sync(directory):
+        real_sync(directory)
+        seen.append(directory)
+
+    monkeypatch.setattr(storage, "_sync_directory", record_sync)
+    storage.prepare_output(str(root), site.name)
+    assert failing in seen
+    state = (site, site / "registry.json", {})
+    unchanged, path = persist(state)
+    assert not unchanged
+    assert Path(path).read_text(encoding="utf-8") == "Пример данных"
+    assert storage.load_registry(str(state[1]), LOGGER) == state[2]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory fsync contract")
+def test_first_commit_rejects_unsynced_existing_parent(tmp_path, monkeypatch):
+    # Direct persistence callers may have created directories themselves.
+    root = tmp_path / "output"
+    site = root / "example.test"
+    site.mkdir(parents=True)
+    state = (site, site / "registry.json", {})
+    real_sync = storage._sync_directory
+
+    def fail_sync(directory):
+        if directory == root:
+            raise OSError("injected dataset parent fsync failure")
+        real_sync(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "_sync_directory", fail_sync)
+        with pytest.raises(storage.PersistenceError):
+            persist(state)
+    assert state[2] == {}
+    assert not state[1].exists()
+    assert not list(site.glob("*.md"))
+    assert not (site / ".pending.json").exists()
+    assert not persist(state)[0]
