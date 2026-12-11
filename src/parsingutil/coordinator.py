@@ -14,19 +14,16 @@ from crawl4ai import AsyncWebCrawler, CrawlerRunConfig
 from .adapter import create_configs, fetch_with_timeout_handling
 from .urls import normalize_url_for_deep_crawl, init_robot_parser, is_allowed_by_robots, extract_links
 from .extraction import extract_content, extract_title, format_page
-from .persistence import resolve_site_code, load_registry, persist_page
+from .persistence import PersistenceError, resolve_site_code, prepare_output, load_dataset, persist_page
 
 def setup_logging(output_dir: str, site_code: str) -> logging.Logger:
     """Настраивает логирование: файл (DEBUG) и консоль (INFO)."""
-    log_dir = os.path.join(output_dir, "logs")
-    os.makedirs(log_dir, exist_ok=True)
-    log_file = os.path.join(log_dir, f"{site_code}.log")
+    log_file = prepare_output(output_dir, site_code)
 
     formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
 
-    logger = logging.getLogger('crawler')
+    logger = logging.Logger('crawler')
     logger.setLevel(logging.DEBUG)
-    logger.handlers.clear()
 
     file_handler = logging.FileHandler(log_file, encoding='utf-8')
     file_handler.setLevel(logging.DEBUG)
@@ -98,16 +95,17 @@ class SiteCrawler:
         self.base_domain_netloc = urlparse(base_url).netloc
         self.site_folder = self.site_code
         self.site_output_dir = os.path.join(self.output_dir, self.site_folder)
-        self.logger = setup_logging(output_dir, self.site_code)
+        self.logger = logging.Logger('crawler')
         self.registry_path = os.path.join(self.site_output_dir, "registry.json")
-        self.registry = load_registry(self.registry_path, self.logger)
-        self.robot_parser = init_robot_parser(self.base_url, self.ignore_robots, self.logger)
+        self.registry = {}
+        self.robot_parser = None
 
         self.stats = {
             'start_time': time.time(),
             'end_time': None,
             'success': 0,
             'failed': 0,
+            'persistence_failed': 0,
             'errors': defaultdict(int),
             'saved_files': [],
             'links_found': 0,
@@ -211,13 +209,25 @@ class SiteCrawler:
             self.logger.info(f"OK {url} -> {file_path}")
             print(f"OK {url} -> {file_path}")
 
+        except PersistenceError as e:
+            self.stats['persistence_failed'] += 1
+            self._record_error(url, str(e))
         except Exception as e:
             self._record_error(url, str(e))
 
     async def crawl(self) -> None:
         """Основной метод обхода сайта."""
-        os.makedirs(self.output_dir, exist_ok=True)
-        os.makedirs(self.site_output_dir, exist_ok=True)
+        self.logger = setup_logging(self.output_dir, self.site_code)
+        try:
+            self.registry = load_dataset(self.registry_path, self.logger)
+            self.robot_parser = init_robot_parser(self.base_url, self.ignore_robots, self.logger)
+            await self._run_crawl()
+        finally:
+            for handler in list(self.logger.handlers):
+                self.logger.removeHandler(handler)
+                handler.close()
+
+    async def _run_crawl(self) -> None:
 
         self.logger.info("=" * 60)
         self.logger.info("НАЧАЛО ОБХОДА")
@@ -242,6 +252,8 @@ class SiteCrawler:
             while self.queue and len(self.visited) < self.max_pages:
                 url = self.queue.popleft()
                 await self._crawl_page(crawler, crawler_config, fallback_config, url)
+                if self.stats['persistence_failed']:
+                    break
 
         self.stats['end_time'] = time.time()
         self.stats['queue_remaining'] = len(self.queue)
@@ -277,3 +289,5 @@ async def crawl_site(
         ignore_robots,
     )
     await crawler.crawl()
+    if crawler.stats['persistence_failed']:
+        raise PersistenceError('Crawl stopped because a page could not be safely persisted')

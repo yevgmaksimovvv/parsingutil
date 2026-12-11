@@ -4,6 +4,7 @@ import argparse
 import asyncio
 
 from .coordinator import crawl_site
+from .persistence import PersistenceError
 
 
 def main() -> None:
@@ -39,14 +40,17 @@ def main() -> None:
     parser.add_argument("--output-dir", "-o", default="./output", help="Директория для сохранения (по умолчанию: ./output)")
 
     args = parser.parse_args()
-    asyncio.run(
-        crawl_site(
-            args.base_url,
-            args.site_code,
-            args.max_pages,
-            args.output_dir,
-            args.content_format,
-            int(args.page_timeout * 1000),
-            args.ignore_robots,
+    try:
+        asyncio.run(
+            crawl_site(
+                args.base_url,
+                args.site_code,
+                args.max_pages,
+                args.output_dir,
+                args.content_format,
+                int(args.page_timeout * 1000),
+                args.ignore_robots,
+            )
         )
-    )
+    except (PersistenceError, OSError) as exc:
+        parser.exit(1, f"Persistence error: {exc}\n")
