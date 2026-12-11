@@ -195,7 +195,7 @@ class SiteCrawler:
             # Извлекаем заголовок страницы
             page_title = extract_title(result)
             self.logger.debug(f"Заголовок страницы: {page_title}")
-                        file_content = format_page(content, ext, normalized_url, page_title)
+            file_content = format_page(content, ext, normalized_url, page_title)
             unchanged, file_path = persist_page(
                 url, normalized_url, self.site_code, self.site_output_dir, ext,
                 file_content, self.registry, self.registry_path, self.logger,

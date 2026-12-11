@@ -75,12 +75,16 @@ extraction and persistence. The tests use a local HTTP server; no public site
 or API key is required.
 
 ```sh
-python -m pip install -e .
-python -m pip install pytest==8.4.2 build==1.3.0
+python -m pip install -r requirements/dev-3.12.txt  # use dev-3.11.txt for Python 3.11
+python -m pip install --no-deps --no-build-isolation -e .
+python -m pip check
 python -m pytest -m "not browser"
 python -m pytest -m browser
-python -m build
+python -m build --no-isolation
 ```
 
+The version-specific development locks pin the complete resolved runtime,
+test and build environment for Ubuntu 24.04. Install the matching lock in a
+fresh virtual environment. Update the locks together with dependency changes.
 The browser test requires Chromium installed as described above.
 No release or publication is part of this package setup.

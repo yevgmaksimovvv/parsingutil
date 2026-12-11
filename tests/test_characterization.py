@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from parsingutil.coordinator import SiteCrawler
-from parsingutil.extraction import extract_content, extract_title
-from parsingutil.urls import extract_links, has_file_extension
-from parsingutil.persistence import load_registry, save_registry, resolve_site_code, url_to_file_path
+from parsingutil.extraction import extract_content, extract_title, format_page
+from parsingutil.urls import extract_links, has_file_extension, normalize_url_for_deep_crawl
+from parsingutil.persistence import load_registry, save_registry, resolve_site_code, url_to_file_path, persist_page
 
 
 @pytest.fixture
@@ -89,3 +89,31 @@ def test_local_browser_crawl(local_site, tmp_path):
         for handler in list(instance.logger.handlers):
             instance.logger.removeHandler(handler)
             handler.close()
+
+
+def test_source_envelope():
+    url = "https://example.test/"
+    assert format_page("# Content", "md", url, "Title") == (
+        "---\nURL: https://example.test/\nЗаголовок: Title\n---\n\n# Content\n"
+    )
+    assert format_page("<p>Content</p>", "html", url, "Title") == (
+        "<!--\n---\nURL: https://example.test/\nЗаголовок: Title\n---\n-->\n<p>Content</p>\n"
+    )
+
+
+def test_link_normalization():
+    assert normalize_url_for_deep_crawl("/guide#intro", "https://example.test/") == "https://example.test/guide"
+
+
+def test_persist_and_reload(crawler):
+    url = crawler.base_url
+    content = format_page("Пример", "md", url, "Title")
+    args = (url, url, crawler.site_code, crawler.site_output_dir, "md", content,
+            crawler.registry, crawler.registry_path, crawler.logger)
+    unchanged, path = persist_page(*args)
+    assert not unchanged
+    assert Path(path).read_text(encoding="utf-8") == content
+    registry = load_registry(crawler.registry_path, crawler.logger)
+    assert registry[url]["hash"] == hashlib.sha256(content.encode("utf-8")).hexdigest()
+    assert registry[url]["path"] == path
+    assert persist_page(*args) == (True, path)
