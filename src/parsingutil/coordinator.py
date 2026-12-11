@@ -25,7 +25,10 @@ def setup_logging(output_dir: str, site_code: str) -> logging.Logger:
     logger = logging.Logger('crawler')
     logger.setLevel(logging.DEBUG)
 
-    file_handler = logging.FileHandler(log_file, encoding='utf-8')
+    try:
+        file_handler = logging.FileHandler(log_file, encoding='utf-8')
+    except OSError as exc:
+        raise PersistenceError(f'Cannot open dataset log: {exc}') from exc
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)

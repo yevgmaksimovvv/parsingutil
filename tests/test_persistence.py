@@ -113,7 +113,7 @@ def _pending(dataset):
 
 
 @pytest.mark.parametrize("data", [
-    "[]", '{"url": null}', '{"url": {"hash": "bad"}}', '{"url": {}, "url": {}}'
+    "[]", '{"url": null}', '{"url": {"hash": "bad"}}', '{"url": {}, "url": {}}', '{"url": NaN}'
 ])
 def test_invalid_registry_schema(dataset, data):
     dataset[1].write_text(data, encoding="utf-8")
@@ -122,7 +122,7 @@ def test_invalid_registry_schema(dataset, data):
     assert dataset[1].read_text(encoding="utf-8") == data
 
 
-@pytest.mark.parametrize("path_kind", ["outside", "unrelated", "symlink", "dot_escape"])
+@pytest.mark.parametrize("path_kind", ["outside", "unrelated", "symlink", "dot_escape", "missing_parent", "internal_alias"])
 def test_unsafe_registry_paths(dataset, tmp_path, path_kind):
     folder, registry_path, registry = dataset
     _, generated = persist(dataset)
@@ -138,6 +138,11 @@ def test_unsafe_registry_paths(dataset, tmp_path, path_kind):
     elif path_kind == "dot_escape":
         (folder / "alias").symlink_to(tmp_path, target_is_directory=True)
         record["path"] = str(folder / "alias" / ".." / Path(generated).name)
+    elif path_kind == "missing_parent":
+        record["path"] = str(folder / "missing" / ".." / Path(generated).name)
+    elif path_kind == "internal_alias":
+        (folder / "alias").symlink_to(folder, target_is_directory=True)
+        record["path"] = str(folder / "alias" / Path(generated).name)
     else:
         Path(generated).unlink()
         Path(generated).symlink_to(outside)
@@ -356,25 +361,44 @@ def test_format_switch_never_overwrites_orphan(dataset):
 def test_coordinator_counts_failed_persistence(tmp_path, monkeypatch):
     from parsingutil import coordinator
 
-    instance = coordinator.SiteCrawler(URL, "fixture", 1, str(tmp_path), "raw-md", 10000, True)
+    instance = coordinator.SiteCrawler(URL, "fixture", 2, str(tmp_path), "raw-md", 10000, True)
 
     async def no_sleep(*args):
         pass
 
     async def fetch(*args):
         return SimpleNamespace(success=True, status_code=200, markdown="# Data",
-                               metadata={"title": "Title"}, links={"internal": []})
+                               metadata={"title": "Title"}, links={"internal": [{"href": "/other"}]})
 
     def fail(*args):
         raise storage.PersistenceError("disk full")
 
+    class Browser:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
     monkeypatch.setattr(coordinator.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(coordinator, "create_configs", lambda *_: (None, None, None))
+    monkeypatch.setattr(coordinator, "AsyncWebCrawler", Browser)
     monkeypatch.setattr(coordinator, "fetch_with_timeout_handling", fetch)
     monkeypatch.setattr(coordinator, "persist_page", fail)
-    asyncio.run(instance._crawl_page(None, None, None, URL))
+    asyncio.run(instance.crawl())
     assert instance.stats["success"] == 0
     assert instance.stats["failed"] == instance.stats["persistence_failed"] == 1
     assert instance.stats["saved_files"] == []
+    assert instance.stats["queue_remaining"] == 1
+    from parsingutil.cli import main
+    monkeypatch.setattr(sys, "argv", ["parsingutil", "-u", URL, "-s", "fixture",
+                                      "-o", str(tmp_path), "--ignore-robots"])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 1
 
 
 def test_cli_persistence_failure_exit(tmp_path):
@@ -384,3 +408,17 @@ def test_cli_persistence_failure_exit(tmp_path):
     assert result.returncode == 1
     assert "Persistence error:" in result.stderr
     assert not list(tmp_path.iterdir())
+
+
+def test_valid_legacy_relative_path(dataset, tmp_path, monkeypatch):
+    folder, registry_path, registry = dataset
+    _, generated = persist(dataset)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    relative = os.path.join("..", folder.parent.name, folder.name, Path(generated).name)
+    entry = dict(registry[URL], path=relative)
+    registry_path.write_text(json.dumps({URL: entry}), encoding="utf-8")
+    assert storage.load_registry(str(registry_path), LOGGER)[URL] == entry
+    assert persist(dataset) == (True, relative)
+    assert Path(relative).read_text() == "Пример данных"

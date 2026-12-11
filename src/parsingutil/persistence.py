@@ -40,7 +40,7 @@ def _portable_name(name: str) -> str:
 def _site_name(code: str) -> str:
     _portable_name(code)
     if (not re.fullmatch(r"[a-z0-9._-]+", code)
-            or code == "logs" or len(code) > 232):
+            or code == "logs" or len(code) > 231):
         raise PersistenceError(f"Unsafe site code: {code!r}")
     return code
 
@@ -208,7 +208,7 @@ def _atomic_write(path: Path, content: bytes) -> None:
 
 
 def _write_json(path: Path, value: dict) -> None:
-    _atomic_write(path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"))
+    _atomic_write(path, json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8"))
 
 
 def _unique_pairs(pairs):
@@ -220,12 +220,38 @@ def _unique_pairs(pairs):
     return result
 
 
+def _invalid_constant(value):
+    raise PersistenceError(f"Invalid JSON constant: {value}")
+
+
 def _read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs,
+                      parse_constant=_invalid_constant)
 
 
 def _valid_hash(value) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _check_record_parent(raw: str, directory: Path) -> None:
+    # Preserve genuine legacy relative paths, including a parent directory in
+    # --output-dir, but reject lexical aliases that do not exist on disk.
+    path = Path(raw)
+    if path.anchor and not path.is_absolute():
+        raise PersistenceError("Registry contains a drive-relative path")
+    if path.is_absolute():
+        cursor = _directory(path.anchor)
+        parts = path.parts[1:-1]
+    else:
+        cursor = _directory(Path.cwd())
+        parts = path.parts[:-1]
+    for part in parts:
+        cursor = cursor.parent if part == ".." else cursor / part
+        info = _stat(cursor)
+        if info is None or _is_link(info) or not stat.S_ISDIR(info.st_mode):
+            raise PersistenceError(f"Unsafe registry parent: {cursor}")
+    if cursor != directory:
+        raise PersistenceError(f"Registry path has an unexpected parent: {raw!r}")
 
 
 def _record_path(url: str, record: dict, directory: Path, entries=None) -> Path:
@@ -248,10 +274,8 @@ def _record_path(url: str, record: dict, directory: Path, entries=None) -> Path:
     expected = _artifact_name(url, directory.name, ext)
     if path != directory / expected:
         raise PersistenceError(f"Registry path does not match the generated artifact: {raw!r}")
-    target = _child(directory, expected, entries=entries)
-    if Path(raw).resolve(strict=False) != target:
-        raise PersistenceError(f"Registry path resolves outside its generated path: {raw!r}")
-    return target
+    _check_record_parent(raw, directory)
+    return _child(directory, expected, entries=entries)
 
 
 def _validate_registry(registry, directory: Path) -> None:

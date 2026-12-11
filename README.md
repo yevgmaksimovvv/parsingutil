@@ -86,7 +86,9 @@ registry are each written through a flushed temporary file in their own
 directory and atomically replaced. On the next run, recovery completes the
 registry commit if the new artifact digest matches, or discards the journal
 if the old state is intact. Unexpected state is rejected without deleting
-files. A persistence failure stops the crawl and returns exit status 1.
+files. Recovery is roll-forward after artifact replacement, not a version
+history or rollback of the previous artifact. A persistence failure stops the
+crawl and returns exit status 1.
 Keep the journal for recovery; do not delete or edit it to bypass a conflict.
 
 The registry tracks one active artifact per URL. Changing format keeps the

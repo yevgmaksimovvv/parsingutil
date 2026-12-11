@@ -52,5 +52,5 @@ def main() -> None:
                 args.ignore_robots,
             )
         )
-    except (PersistenceError, OSError) as exc:
+    except PersistenceError as exc:
         parser.exit(1, f"Persistence error: {exc}\n")
