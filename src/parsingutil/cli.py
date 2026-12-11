@@ -3,50 +3,36 @@
 import argparse
 import asyncio
 
-from .coordinator import crawl_site
+from .coordinator import MAX_PAGES, crawl_site, validate_limits
+from .urls import validate_seed
 
 
 def main() -> None:
-    """Точка входа скрипта."""
-    parser = argparse.ArgumentParser(description="Обход сайта и сохранение контента страниц в .md файлы")
-    parser.add_argument("--base-url", "-u", required=True, help="Стартовый URL сайта")
-    parser.add_argument(
-        "--site-code",
-        "-s",
-        required=False,
-        default=None,
-        help="Название для папки/лога и префикса файлов (если не указано, берется из домена сайта)",
-    )
-    parser.add_argument("--max-pages", "-m", type=int, default=50, help="Максимальное количество страниц (по умолчанию: 50)")
-    parser.add_argument(
-        "--content-format",
-        "-f",
-        choices=["filtered-md", "raw-md", "html"],
-        default="filtered-md",
-        help="Формат сохранения контента: filtered-md (по умолчанию), raw-md или html",
-    )
-    parser.add_argument(
-        "--page-timeout",
-        type=int,
-        default=60,
-        help="Таймаут загрузки страницы в секундах (по умолчанию: 60)",
-    )
-    parser.add_argument(
-        "--ignore-robots",
-        action="store_true",
-        help="Игнорировать robots.txt (по умолчанию соблюдаем)",
-    )
-    parser.add_argument("--output-dir", "-o", default="./output", help="Директория для сохранения (по умолчанию: ./output)")
-
+    parser = argparse.ArgumentParser(description="Collect website content into local datasets")
+    parser.add_argument("--base-url", "-u", required=True, help="Starting HTTP(S) URL")
+    parser.add_argument("--site-code", "-s", help="Dataset name (defaults to domain)")
+    parser.add_argument("--max-pages", "-m", type=int, default=50,
+                        help=f"Maximum considered pages (1–{MAX_PAGES})")
+    parser.add_argument("--content-format", "-f", choices=["filtered-md", "raw-md", "html"],
+                        default="filtered-md")
+    parser.add_argument("--page-timeout", type=int, default=60, help="Page timeout in seconds (1–300)")
+    parser.add_argument("--ignore-robots", action="store_true",
+                        help="Disable robots.txt checks; only for sites you are authorized to crawl")
+    parser.add_argument("--allow-local", action="store_true",
+                        help="Allow trusted private/loopback destinations; never use on untrusted inputs")
+    parser.add_argument("--output-dir", "-o", default="./output")
     args = parser.parse_args()
-    asyncio.run(
-        crawl_site(
-            args.base_url,
-            args.site_code,
-            args.max_pages,
-            args.output_dir,
-            args.content_format,
-            int(args.page_timeout * 1000),
-            args.ignore_robots,
-        )
-    )
+    try:
+        seed = validate_seed(args.base_url, args.allow_local)
+        validate_limits(args.max_pages, args.page_timeout * 1000)
+    except (ValueError, UnicodeError) as error:
+        # Fixed messages only; do not echo user-supplied URLs.
+        parser.error("Invalid starting URL, destination or limits")
+    try:
+        status = asyncio.run(crawl_site(
+            seed, args.site_code, args.max_pages, args.output_dir, args.content_format,
+            args.page_timeout * 1000, args.ignore_robots, args.allow_local,
+        ))
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Crawl initialization failed: {type(error).__name__}\n")
+    raise SystemExit(status)

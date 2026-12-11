@@ -2,7 +2,8 @@
 
 Collect website pages into local Markdown or HTML datasets with source metadata.
 The crawler follows discovered internal links in breadth-first order, using
-Crawl4AI and Chromium for rendering.
+a guarded HTTP transport and Crawl4AI for HTML extraction. The current
+acquisition implementation does not execute JavaScript or fetch subresources.
 
 ## Installation
 
@@ -13,13 +14,11 @@ Create a virtual environment and install from the repository root:
 python -m venv .venv
 # Activate the virtual environment before running the remaining commands.
 python -m pip install .
-python -m playwright install chromium
 ```
 
-On Linux, use `python -m playwright install --with-deps chromium` to install
-the browser and system dependencies. CI targets Ubuntu 24.04; other operating
-systems are not verified. The legacy `python crawler.py` command works after
-package installation, as does `pip install -r requirements.txt`.
+CI targets Ubuntu 24.04; other operating systems are not verified. The legacy
+`python crawler.py` command works after package installation, as does
+`pip install -r requirements.txt`.
 
 ## Usage
 
@@ -32,11 +31,44 @@ parsingutil -u https://example.com -s example -m 100 -o ./results -f html
 | --- | --- | --- |
 | `-u, --base-url` | Required | Starting URL |
 | `-s, --site-code` | Domain | Dataset directory, file and log prefix |
-| `-m, --max-pages` | 50 | Maximum visited pages |
+| `-m, --max-pages` | 50 | Maximum considered pages (1–10000) |
 | `-f, --content-format` | filtered-md | filtered-md, raw-md or html |
-| `--page-timeout` | 60 | Page timeout in seconds |
-| `--ignore-robots` | False | Disable robots.txt checking |
+| `--page-timeout` | 60 | Page timeout in seconds (1–300) |
+| `--ignore-robots` | False | Disable robots.txt checking only when authorized | 
+| `--allow-local` | False | Allow trusted private/loopback destinations |
 | `-o, --output-dir` | ./output | Dataset root |
+
+## Crawl policy
+
+Only HTTP(S) URLs without userinfo are accepted. Page links and every HTTP
+redirect must stay on the seed's normalized origin (scheme, host and effective
+port), including redirects of the seed itself. Fragments are removed; query
+order, path case and repeated slashes are retained. Empty query delimiters
+are rejected because the HTTP client cannot preserve them. The transport checks
+the actual socket address, rejects non-public destinations by default, does not
+use environment proxies or cookies, and validates TLS. Explicit `--allow-local`
+permits trusted private/loopback fixtures; link-local and multicast remain blocked.
+
+The crawler identifies as `parsingutil`, checks robots.txt per origin, follows
+at most five robots redirects (including across authorities as allowed by RFC
+9309), and fails closed on network errors, 5xx, 401, 403 and 429. Other 4xx
+responses mean robots is unavailable. Requests are sequential with at least
+one second between starts per origin. 429 and 5xx permit one retry, respecting
+Retry-After up to 30 seconds; longer or invalid delays end the attempt. Robots
+and page acquisition each have a separate timeout. Pages follow at most five
+redirects; response bodies are bounded to 10 MiB (512 KiB for robots), and
+only identity encoding and HTML page responses are accepted. No browser,
+subresources or JavaScript navigation are executed by this acquisition path.
+HTTP caching is bypassed; intermediaries can still ignore cache directives.
+
+Exit status 2 means invalid CLI arguments; 1 means a failed page/policy or
+no persisted pages; 0 means at least one successful persistence and no errors.
+The page limit counts considered URLs, including robots skips, not HTTP
+requests. Attempted counts page fetches started; persisted includes unchanged
+pages; robots skips, duplicate final URLs, pending links and queue-limit skips
+are reported separately. A configured page/queue limit is not a failure.
+The final URL identifies each stored page. Failed retrieval does not replace
+existing artifacts.
 
 ## Output
 
@@ -60,12 +92,13 @@ writes DEBUG logs to the log file.
 
 ## Known limitations
 
-This initial package preserves legacy crawl and storage behavior.
-Use trusted sites and safe site codes; path containment, atomic writes,
-missing artifact verification, HTTP status and redirect scope, fresh fetches,
-and accurate failure/format reporting are tracked in #5–#7.
+Use trusted sites and safe site codes; path containment, atomic writes and
+missing artifact verification remain tracked in #5. Actual extraction format
+and quality remain tracked in #7. The extraction-only path cannot recover
+client-rendered content; safe live browser networking requires a separately
+approved request-mediation architecture.
 Filtered Markdown can fall back to raw Markdown (and vice versa).
-The registry is not transactional, and cached content may be reused.
+The registry is not transactional; unchanged-file verification belongs to #5.
 A completed run does not guarantee complete dataset coverage.
 
 ## Development
@@ -86,5 +119,6 @@ python -m build --no-isolation
 The version-specific development locks pin the complete resolved runtime,
 test and build environment for Ubuntu 24.04. Install the matching lock in a
 fresh virtual environment. Update the locks together with dependency changes.
-The browser test requires Chromium installed as described above.
+The local integration tests exercise real HTTP requests and Crawl4AI extraction.
+They opt into trusted local mode; they do not prove browser mediation.
 No release or publication is part of this package setup.
