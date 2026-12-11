@@ -1,87 +1,295 @@
-"""Crawl4AI configuration and acquisition."""
+"""Guarded HTTP acquisition and Crawl4AI extraction without browser networking."""
 
-import logging
+import asyncio
+import codecs
+import socket
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
-from crawl4ai import (
-    AsyncWebCrawler,
-    BrowserConfig,
-    CrawlerRunConfig,
-    CacheMode,
-    DefaultMarkdownGenerator,
-    PruningContentFilter,
+import aiohttp
+from yarl import URL
+from bs4 import UnicodeDammit
+from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
+from crawl4ai import DefaultMarkdownGenerator, PruningContentFilter
+from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
+from crawl4ai.async_logger import AsyncLogger
+
+from .urls import (
+    CRAWLER_USER_AGENT, RobotsRules, address_allowed,
+    normalize_url_for_deep_crawl, origin, validate_seed,
 )
-from .urls import CRAWLER_USER_AGENT
 
-DEFAULT_HEADERS = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Accept-Encoding": "gzip, deflate, br",
-    "Connection": "keep-alive",
-    "Upgrade-Insecure-Requests": "1",
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
-    "Cache-Control": "max-age=0"
-}
+MAX_REDIRECTS = 5
+MAX_BODY_BYTES = 10 * 1024 * 1024
+MAX_ROBOTS_BYTES = 512 * 1024
+MIN_REQUEST_INTERVAL = 1.0
+MAX_RETRY_AFTER = 30.0
+REDIRECTS = {301, 302, 303, 307, 308}
 
-def create_configs(page_timeout_ms: int):
-    """Создает конфигурации браузера и краулера."""
-    browser_config = BrowserConfig(
-        headless=True,
-        browser_type="chromium",
-        user_agent=CRAWLER_USER_AGENT,
-        enable_stealth=True,
-        viewport_width=1920,
-        viewport_height=1080,
-        headers=DEFAULT_HEADERS
-    )
 
-    content_filter = PruningContentFilter(threshold=0.5, threshold_type="fixed", min_word_threshold=10)
-    markdown_generator = DefaultMarkdownGenerator(content_filter=content_filter)
+class CrawlError(Exception):
+    """A safe, fixed error category (no URL or response content)."""
 
-    crawler_config = CrawlerRunConfig(
-        cache_mode=CacheMode.ENABLED,
-        markdown_generator=markdown_generator,
-        exclude_external_links=True,
-        delay_before_return_html=2.5,
-        mean_delay=4.0,
-        max_range=2.0,
-        wait_until="domcontentloaded",
-        page_timeout=page_timeout_ms,
-        simulate_user=True,
-        scroll_delay=1.0,
-        max_scroll_steps=2
-    )
 
-    # Запасной конфиг на случай таймаутов при навигации
-    fallback_crawler_config = CrawlerRunConfig(
-        cache_mode=CacheMode.ENABLED,
-        markdown_generator=markdown_generator,
-        exclude_external_links=True,
-        delay_before_return_html=1.5,
-        mean_delay=3.0,
-        max_range=2.0,
-        wait_until="domcontentloaded",
-        page_timeout=int(page_timeout_ms * 1.5),
-        simulate_user=False,
-        scroll_delay=0.5,
-        max_scroll_steps=1
-    )
+class RobotsDenied(CrawlError):
+    """The policy disallows navigation."""
 
-    return browser_config, crawler_config, fallback_crawler_config
 
-async def fetch_with_timeout_handling(
-    logger: logging.Logger,
-    crawler: AsyncWebCrawler,
-    url: str,
-    primary_config: CrawlerRunConfig,
-    fallback_config: CrawlerRunConfig,
-):
-    """Выполняет загрузку страницы с запасным конфигом при таймауте."""
+@dataclass
+class HTTPResponse:
+    status: int
+    headers: dict
+    body: bytes
+    charset: str | None
+
+
+@dataclass
+class FetchedPage:
+    url: str
+    status: int
+    headers: dict
+    html: str
+
+
+def _retry_delay(value: str | None) -> float | None:
+    if value is None:
+        return MIN_REQUEST_INTERVAL
     try:
-        return await crawler.arun(url, config=primary_config)
-    except Exception as e:
-        if "Page.goto: Timeout" in str(e):
-            logger.warning(f"Таймаут при переходе на {url}, повторяю с увеличенным таймаутом")
-            return await crawler.arun(url, config=fallback_config)
-        raise
+        if value.isascii() and value.isdigit():
+            seconds = float(int(value))
+        else:
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            seconds = max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return seconds
+
+
+class HTTPFetcher:
+    """Sequential requests; check the actual socket address, not a DNS preflight."""
+
+    def __init__(self, base_url: str, timeout_ms: int, ignore_robots: bool, allow_local: bool):
+        self.base_origin = origin(base_url)
+        self.timeout = timeout_ms / 1000
+        self.ignore_robots = ignore_robots
+        self.allow_local = allow_local
+        self.robots = {}
+        self.last_request = {}
+        self.next_allowed = {}
+        self.blocked_origins = set()
+
+    def _socket(self, info):
+        family, kind, proto, _, sockaddr = info
+        if not address_allowed(sockaddr[0], self.allow_local):
+            raise OSError("Destination address is not allowed")
+        return socket.socket(family, kind, proto)
+
+    async def __aenter__(self):
+        connector = aiohttp.TCPConnector(
+            socket_factory=self._socket, use_dns_cache=False, force_close=True, limit=1
+        )
+        self.session = aiohttp.ClientSession(
+            connector=connector,
+            timeout=aiohttp.ClientTimeout(total=self.timeout),
+            trust_env=False,
+            cookie_jar=aiohttp.DummyCookieJar(),
+            auto_decompress=False,
+            headers={
+                "User-Agent": CRAWLER_USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+                "Accept-Encoding": "identity",
+                "Cache-Control": "no-cache, no-store",
+                "Pragma": "no-cache",
+            },
+        )
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.session.close()
+
+    async def _request(self, url: str, limit: int) -> HTTPResponse:
+        try:
+            url = validate_seed(url, self.allow_local)
+        except (ValueError, UnicodeError):
+            raise CrawlError("Destination blocked") from None
+        clock = asyncio.get_running_loop()
+        key = origin(url)
+        # One explicit retry for transient server errors. No auto-redirects.
+        for attempt in range(2):
+            if key in self.blocked_origins:
+                raise CrawlError("Origin deferred by Retry-After")
+            due = max(self.last_request.get(key, float("-inf")) + MIN_REQUEST_INTERVAL,
+                      self.next_allowed.get(key, float("-inf")))
+            await asyncio.sleep(max(0, due - clock.time()))
+            self.last_request[key] = clock.time()
+            try:
+                async with self.session.get(URL(url, encoded=True), allow_redirects=False) as response:
+                    headers = {k.lower(): v for k, v in response.headers.items()}
+                    status = response.status
+                    if 200 <= status < 300:
+                        if status == 206:
+                            raise CrawlError("Unexpected partial response")
+                        if headers.get("content-encoding", "identity").lower() != "identity":
+                            raise CrawlError("Unsupported content encoding")
+                        if response.content_length is not None and response.content_length > limit:
+                            raise CrawlError("Response too large")
+                        chunks = bytearray()
+                        async for chunk in response.content.iter_chunked(65536):
+                            chunks.extend(chunk)
+                            if len(chunks) > limit:
+                                raise CrawlError("Response too large")
+                        return HTTPResponse(status, headers, bytes(chunks), response.charset)
+            except (aiohttp.ClientError, OSError):
+                raise CrawlError("Network error") from None
+            if status == 429 or 500 <= status < 600:
+                delay = _retry_delay(headers.get("retry-after"))
+                if delay is not None:
+                    if delay > MAX_RETRY_AFTER:
+                        self.blocked_origins.add(key)
+                    else:
+                        self.next_allowed[key] = clock.time() + delay
+                        if attempt == 0:
+                            continue
+            return HTTPResponse(status, headers, b"", None)
+        raise AssertionError("unreachable")
+
+    def _redirect(self, current: str, response: HTTPResponse) -> str:
+        try:
+            return validate_seed(
+                normalize_url_for_deep_crawl(response.headers["location"], current),
+                self.allow_local,
+            )
+        except (KeyError, ValueError, UnicodeError):
+            raise CrawlError("Invalid or blocked redirect") from None
+
+    async def _redirect_wait(self, response: HTTPResponse) -> None:
+        if "retry-after" in response.headers:
+            delay = _retry_delay(response.headers["retry-after"])
+            if delay is None or delay > MAX_RETRY_AFTER:
+                raise CrawlError("Redirect deferred by Retry-After")
+            await asyncio.sleep(delay)
+
+    async def check_robots(self, url: str) -> None:
+        if self.ignore_robots:
+            return
+        key = origin(url)
+        if key not in self.robots:
+            current = key + "/robots.txt"
+            try:
+                async with asyncio.timeout(self.timeout):
+                    for step in range(MAX_REDIRECTS + 1):
+                        response = await self._request(current, MAX_ROBOTS_BYTES)
+                        if response.status not in REDIRECTS:
+                            break
+                        if step == MAX_REDIRECTS:
+                            raise CrawlError("Robots redirect limit")
+                        # The product deliberately applies stricter origin scope
+                        # to robots redirects than RFC 9309's recommendation.
+                        current = self._redirect(current, response)
+                        if origin(current) != key:
+                            raise CrawlError('Robots redirect outside origin')
+                        await self._redirect_wait(response)
+                if 200 <= response.status < 300:
+                    self.robots[key] = RobotsRules(response.body.decode("utf-8-sig", errors="replace"))
+                elif 400 <= response.status < 500 and response.status not in (401, 403, 429):
+                    self.robots[key] = RobotsRules("")
+                else:
+                    self.robots[key] = None
+            except (CrawlError, TimeoutError):
+                self.robots[key] = None
+        rules = self.robots[key]
+        if rules is None:
+            raise CrawlError("Robots unavailable (fail closed)")
+        if not rules.allows(url):
+            raise RobotsDenied("Robots disallow")
+
+    async def fetch(self, url: str) -> FetchedPage:
+        current = url
+        seen = set()
+        try:
+            async with asyncio.timeout(self.timeout):
+                for step in range(MAX_REDIRECTS + 1):
+                    if origin(current) != self.base_origin:
+                        raise CrawlError("Redirect outside seed origin")
+                    if current in seen:
+                        raise CrawlError("Redirect loop or limit")
+                    seen.add(current)
+                    try:
+                        await self.check_robots(current)
+                    except RobotsDenied:
+                        raise CrawlError("Redirect destination disallowed") from None
+                    response = await self._request(current, MAX_BODY_BYTES)
+                    if response.status in REDIRECTS:
+                        if step == MAX_REDIRECTS:
+                            raise CrawlError("Redirect limit")
+                        current = self._redirect(current, response)
+                        await self._redirect_wait(response)
+                        continue
+                    if not 200 <= response.status < 300:
+                        raise CrawlError(f"HTTP {response.status}")
+                    media = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                    if media not in ("text/html", "application/xhtml+xml"):
+                        raise CrawlError("Non-HTML response")
+                    encoding = response.charset
+                    if encoding:
+                        try:
+                            codecs.lookup(encoding)
+                        except LookupError:
+                            encoding = None
+                    html = UnicodeDammit(
+                        response.body, known_definite_encodings=[encoding] if encoding else [],
+                        is_html=True,
+                    ).unicode_markup
+                    if not html:
+                        raise CrawlError("Empty response")
+                    return FetchedPage(current, response.status, response.headers, html)
+        except TimeoutError:
+            raise CrawlError("Page timeout") from None
+        raise CrawlError("Redirect limit")
+
+
+def create_extraction_config() -> CrawlerRunConfig:
+    """Shared extraction settings, independent of acquisition/rendering."""
+    return CrawlerRunConfig(
+        cache_mode=CacheMode.BYPASS,
+        markdown_generator=DefaultMarkdownGenerator(
+            content_filter=PruningContentFilter(
+                threshold=0.5, threshold_type="fixed", min_word_threshold=10
+            )
+        ),
+        exclude_external_links=True,
+        simulate_user=False,
+        verbose=False,
+    )
+
+
+class HTMLExtractor:
+    """Use Crawl4AI's supported HTML processing path, with no browser launch."""
+
+    def __init__(self):
+        # The HTTP strategy is never started or asked to fetch. aprocess_html
+        # only processes the already validated HTML; it does not navigate.
+        logger = AsyncLogger(log_file=None, verbose=False)
+        self.crawler = AsyncWebCrawler(
+            crawler_strategy=AsyncHTTPCrawlerStrategy(logger=logger),
+            config=BrowserConfig(verbose=False, enable_stealth=False),
+            logger=logger,
+        )
+        self.config = create_extraction_config()
+
+    async def extract(self, page: FetchedPage):
+        result = await self.crawler.aprocess_html(
+            url=page.url, html=page.html, extracted_content=None,
+            config=self.config, screenshot_data=None, pdf_data=None,
+            verbose=False, is_raw_html=True, redirected_url=page.url,
+        )
+        # aprocess_html itself has no HTTP status; preserve the verified result.
+        result.status_code = page.status
+        result.redirected_url = page.url
+        result.response_headers = page.headers
+        if not result.success:
+            raise CrawlError("Extraction failed")
+        return result

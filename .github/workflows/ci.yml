@@ -33,10 +33,12 @@ jobs:
           python crawler.py --help
           parsingutil --help
       - name: Offline unit tests
-        run: python -m pytest -vv -m 'not browser'
+        run: python -m pytest -vv -m 'not browser and not integration'
+      - name: Local HTTP integration
+        run: python -m pytest -vv -m integration
       - name: Install browser
         run: python -m playwright install --with-deps chromium
-      - name: Real browser smoke test
+      - name: Chromium redirect boundary regression
         run: python -m pytest -vv -m browser
       - name: Build package and inspect distributions
         run: |

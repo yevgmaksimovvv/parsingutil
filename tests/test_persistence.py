@@ -363,30 +363,22 @@ def test_coordinator_counts_failed_persistence(tmp_path, monkeypatch):
 
     instance = coordinator.SiteCrawler(URL, "fixture", 2, str(tmp_path), "raw-md", 10000, True)
 
-    async def no_sleep(*args):
+    async def check_robots(*args):
         pass
 
     async def fetch(*args):
+        return SimpleNamespace(url=URL, status=200, headers={}, html="<p>Data</p>")
+
+    async def extract(*args):
         return SimpleNamespace(success=True, status_code=200, markdown="# Data",
                                metadata={"title": "Title"}, links={"internal": [{"href": "/other"}]})
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise storage.PersistenceError("disk full")
 
-    class Browser:
-        def __init__(self, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-    monkeypatch.setattr(coordinator.asyncio, "sleep", no_sleep)
-    monkeypatch.setattr(coordinator, "create_configs", lambda *_: (None, None, None))
-    monkeypatch.setattr(coordinator, "AsyncWebCrawler", Browser)
-    monkeypatch.setattr(coordinator, "fetch_with_timeout_handling", fetch)
+    monkeypatch.setattr(coordinator.HTTPFetcher, "check_robots", check_robots)
+    monkeypatch.setattr(coordinator.HTTPFetcher, "fetch", fetch)
+    monkeypatch.setattr(coordinator.HTMLExtractor, "extract", extract)
     monkeypatch.setattr(coordinator, "persist_page", fail)
     asyncio.run(instance.crawl())
     assert instance.stats["success"] == 0
