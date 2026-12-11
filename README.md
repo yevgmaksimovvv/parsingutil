@@ -95,9 +95,17 @@ The registry tracks one active artifact per URL. Changing format keeps the
 previous file; switching back to an unregistered filename that still exists
 fails safely. Use a separate site code for separate formats or explicitly move
 the old file yourself. No automatic artifact deletion or migration is performed.
-POSIX directory updates are fsynced; other filesystem/platform durability and
-locking semantics are not verified. Protection assumes no adversarial concurrent
-filesystem edits by external programs.
+On POSIX, each managed directory entry is made durable by syncing its parent
+before proceeding down the path. Preparation also syncs existing ancestors,
+and transaction entry rechecks their durability, including directories left
+by an interrupted or failed preparation. Directory synchronization errors
+abort preparation or the transaction; they are not reported as success.
+Artifact and registry replacements and journal removal sync the containing
+directory. This requires a filesystem that supports directory fsync and
+permission to open the ancestors for synchronization. Crash durability
+depends on the filesystem and storage honoring fsync; Windows/macOS and
+physical power-loss behavior are not tested. Protection assumes no adversarial
+concurrent filesystem edits by external programs.
 
 ## Known limitations
 

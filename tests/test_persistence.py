@@ -536,3 +536,29 @@ def test_first_commit_rejects_unsynced_existing_parent(tmp_path, monkeypatch):
     assert not list(site.glob("*.md"))
     assert not (site / ".pending.json").exists()
     assert not persist(state)[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory fsync contract")
+def test_first_commit_real_directory_fsync_failure(tmp_path, monkeypatch):
+    root = tmp_path / "output"
+    site = root / "example.test"
+    storage.prepare_output(str(root), site.name)
+    state = (site, site / "registry.json", {})
+    real_fsync = os.fsync
+    parent_identity = (root.stat().st_dev, root.stat().st_ino)
+
+    def fail_parent(fd):
+        info = os.fstat(fd)
+        if (info.st_dev, info.st_ino) == parent_identity:
+            raise OSError("injected low-level directory fsync failure")
+        real_fsync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.os, "fsync", fail_parent)
+        with pytest.raises(storage.PersistenceError, match="injected low-level"):
+            persist(state)
+    assert state[2] == {}
+    assert not state[1].exists()
+    assert not list(site.glob("*.md"))
+    assert not (site / ".pending.json").exists()
+    assert not persist(state)[0]

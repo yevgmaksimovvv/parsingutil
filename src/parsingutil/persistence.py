@@ -92,7 +92,8 @@ def _is_link(info) -> bool:
     )
 
 
-def _directory(path, *, create=False) -> Path:
+def _directory(path, *, create=False, sync_parents=False) -> Path:
+    """Validate ancestry, optionally creating and durably linking directories."""
     path = _absolute(path)
     for part in (*reversed(path.parents), path):
         info = _stat(part)
@@ -101,6 +102,10 @@ def _directory(path, *, create=False) -> Path:
             info = _stat(part)
         if info is None or _is_link(info) or not stat.S_ISDIR(info.st_mode):
             raise PersistenceError(f"Missing or unsafe directory: {part}")
+        if (create or sync_parents) and part != part.parent:
+            # Even an existing entry may be left by a failed earlier mkdir/fsync.
+            # Persist the parent before creating or committing anything below it.
+            _sync_directory(part.parent)
     return path
 
 
@@ -140,9 +145,8 @@ def prepare_output(output_dir: str, site_code: str) -> Path:
         root = _directory(output_dir, create=True)
         dataset = _child(root, _site_name(site_code), is_directory=True)
         logs = _child(root, "logs", is_directory=True)
-        dataset.mkdir(exist_ok=True)
-        logs.mkdir(exist_ok=True)
-        _directory(dataset)
+        _directory(dataset, create=True)
+        _directory(logs, create=True)
         return _child(logs, f"{site_code}.log")
     except OSError as exc:
         raise PersistenceError(f"Cannot prepare output: {exc}") from exc
@@ -150,20 +154,25 @@ def prepare_output(output_dir: str, site_code: str) -> Path:
 
 def url_to_file_path(url: str, site_code: str, site_output_dir: str, ext: str = "md") -> str:
     name = _artifact_name(url, site_code, ext)
-    _directory(site_output_dir, create=True)
-    _child(site_output_dir, name)
-    return os.path.normpath(os.path.join(site_output_dir, name))
+    try:
+        _directory(site_output_dir, create=True)
+        _child(site_output_dir, name)
+        return os.path.normpath(os.path.join(site_output_dir, name))
+    except OSError as exc:
+        raise PersistenceError(f"Cannot prepare artifact directory: {exc}") from exc
 
 
 @contextmanager
 def dataset_lock(directory):
     """Reject overlapping transactions; OS releases the lock on process exit."""
-    path = _child(directory, _LOCK)
     try:
+        # Direct callers and retries must also establish directory durability.
+        directory = _directory(directory, sync_parents=True)
+        path = _child(directory, _LOCK)
         fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
                      | getattr(os, "O_NONBLOCK", 0), 0o600)
     except OSError as exc:
-        raise PersistenceError(f"Cannot open dataset lock: {exc}") from exc
+        raise PersistenceError(f"Cannot prepare dataset lock: {exc}") from exc
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size:
