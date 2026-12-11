@@ -68,3 +68,44 @@ def test_coordinator_records_actual_fallback(monkeypatch, tmp_path):
         for handler in list(crawler.logger.handlers):
             crawler.logger.removeHandler(handler)
             handler.close()
+
+
+def test_actual_generator_short_page_falls_back():
+    from parsingutil.adapter import create_configs
+    from parsingutil.extraction import extract_content
+
+    html = (FIXTURES / "short.html").read_text(encoding="utf-8")
+    generator = create_configs(30000)[1].markdown_generator
+    markdown = generator.generate_markdown(html, base_url="https://fixture.test/", citations=False)
+    page = extract_content(SimpleNamespace(markdown=markdown), "filtered-md")
+    assert page.status == "ok"
+    assert page.actual_format == "raw-md"
+    assert page.fallback_reason == "filtered_empty"
+    assert "Ready." in page.content
+
+
+@pytest.mark.parametrize("markdown,status", [
+    ("  ", "empty"),
+    ("Error converting HTML to markdown: failure", "failed"),
+])
+def test_coordinator_does_not_save_unusable_extraction(monkeypatch, tmp_path, markdown, status):
+    async def fetch(*args):
+        return SimpleNamespace(success=True, status_code=200, links={"internal": []}, markdown=markdown)
+
+    async def no_delay(*args):
+        pass
+
+    monkeypatch.setattr("parsingutil.coordinator.fetch_with_timeout_handling", fetch)
+    monkeypatch.setattr("parsingutil.coordinator.asyncio.sleep", no_delay)
+    crawler = SiteCrawler("https://example.test/", "empty", 1, str(tmp_path), "raw-md", 10000, True)
+    try:
+        asyncio.run(crawler._crawl_page(None, None, None, crawler.base_url))
+        assert crawler.stats["success"] == 0
+        assert crawler.stats["failed"] == 1
+        assert crawler.stats["errors"][f"Extraction {status}: raw-md"] == 1
+        assert not crawler.registry
+        assert not Path(crawler.registry_path).exists()
+    finally:
+        for handler in list(crawler.logger.handlers):
+            crawler.logger.removeHandler(handler)
+            handler.close()

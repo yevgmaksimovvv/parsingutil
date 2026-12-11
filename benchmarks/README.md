@@ -46,3 +46,43 @@ counts across formats are descriptive, not quality scores. Macro averages
 weight fixtures equally. Token overlap cannot assess ordering or meaning,
 and six synthetic examples are not representative of the web. No quality
 threshold or pruning retuning is inferred from this baseline.
+
+## Measured v1 baseline
+
+Measured on Ubuntu 24.04 with the locked Python 3.11 and 3.12 environments in
+[CI run 48857777308](https://github.com/yevgmaksimovvv/parsingutil/actions/runs/48857777308),
+commit `a069507a296bb9e2e8552faa97938ae275ac90ab`. Reports are recorded separately for each Python environment.
+
+Python 3.11:
+
+| Extractor | Precision | Recall | F1 | Boilerplate | Headings | Code text | Code language | Tables | Links | Bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| filtered-md | 0.833 | 0.717 | 0.769 | 0/40 | 0/7 | 1/1 | 0/1 | 0/1 | 0/2 | 1414 |
+| raw-md | 0.850 | 1.000 | 0.916 | 36/40 | 7/7 | 1/1 | 0/1 | 0/1 | 2/2 | 2879 |
+| readability-html | 0.722 | 0.833 | 0.772 | 28/40 | 6/7 | 1/1 | 1/1 | 1/1 | 2/2 | 3206 |
+
+Python 3.12:
+
+| Extractor | Precision | Recall | F1 | Boilerplate | Headings | Code text | Code language | Tables | Links | Bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| filtered-md | 0.833 | 0.717 | 0.769 | 0/40 | 0/7 | 1/1 | 0/1 | 0/1 | 0/2 | 1414 |
+| raw-md | 0.850 | 1.000 | 0.916 | 36/40 | 7/7 | 1/1 | 0/1 | 0/1 | 2/2 | 2879 |
+| readability-html | 0.722 | 0.833 | 0.772 | 28/40 | 6/7 | 1/1 | 1/1 | 1/1 | 2/2 | 3206 |
+
+The fixed pruning threshold removed all labeled boilerplate, but lost every
+expected heading and both main-content links; the short fixture produced
+blank fit output. Raw Markdown retained all labeled prose but kept substantial
+boilerplate. Neither Markdown variant preserved the expected table or code
+language; both retained the exact code body (including indentation).
+Readability preserved the technical table and language but missed the entire
+navigation-heavy fixture. These are measured weaknesses, not acceptance
+thresholds. No threshold change is included.
+
+The committed JSON baseline contains all per-fixture metrics, output hashes
+and dependency versions. Re-run and compare exactly:
+
+    python -m benchmarks.extraction_quality --check benchmarks/baseline-v1-3.12.json
+
+CI checks the report in both locked environments. Update the baseline only
+with an explained fixture, dependency or extraction change. Optional timings
+are printed by CI separately and excluded from the deterministic comparison.

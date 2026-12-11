@@ -106,9 +106,9 @@ def extract_content(result, content_format: str) -> Extraction:
 def _yaml_scalar(value) -> str:
     # JSON double-quoted scalars are YAML-compatible. Escape HTML comment
     # delimiters and YAML line-break/control characters without losing Unicode.
-    encoded = json.dumps(value, ensure_ascii=False)
+    encoded = json.dumps(value, ensure_ascii=False).replace("--", r"\u002d\u002d")
     return "".join(
-        f"\\u{ord(char):04x}" if char in "-<>" or 0x7f <= ord(char) <= 0x9f
+        f"\\u{ord(char):04x}" if char in "<>" or 0x7f <= ord(char) <= 0x9f
         or char in "\u2028\u2029" or 0xd800 <= ord(char) <= 0xdfff else char
         for char in encoded
     )

@@ -1,0 +1,675 @@
+{
+  "fixture_version": 1,
+  "fixtures": {
+    "article": {
+      "filtered-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 0
+        },
+        "bytes": 371,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.980769,
+        "headings": {
+          "expected": 1,
+          "kept": 0
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "a3419113ad0c93ae2a4f16580434ab881dab3a01f0fbabd121bad87207315308",
+        "precision": 1,
+        "recall": 0.962264,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "raw-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 7
+        },
+        "bytes": 559,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.938053,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "982aac05b6db2dd98cb12dc06af2f091147fc028279649100347def20d5a3978",
+        "precision": 0.883333,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "readability-html": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 7
+        },
+        "bytes": 730,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.938053,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "14461d930e9d4bcbb52abf120a927b0054db409e2fcdc3dfdb7c343fa79db32e",
+        "precision": 0.883333,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      }
+    },
+    "navigation": {
+      "filtered-md": {
+        "boilerplate_tokens": {
+          "expected": 12,
+          "kept": 0
+        },
+        "bytes": 169,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.962963,
+        "headings": {
+          "expected": 1,
+          "kept": 0
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "cda2a82f69b6e6ad79321e994a8b379cbabd589d0102dd3c5d6b2d73126f98c2",
+        "precision": 1,
+        "recall": 0.928571,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "raw-md": {
+        "boilerplate_tokens": {
+          "expected": 12,
+          "kept": 12
+        },
+        "bytes": 570,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.823529,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "6541cb2a369af8822e374d8ce42d212f55a65103375ee60358bbffcd63d1e8f9",
+        "precision": 0.7,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "readability-html": {
+        "boilerplate_tokens": {
+          "expected": 12,
+          "kept": 0
+        },
+        "bytes": 26,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0,
+        "headings": {
+          "expected": 1,
+          "kept": 0
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "f70b370debd085dd9e9fb6495c796cdccf41c44574cc185dbe124f3ea8237623",
+        "precision": 0,
+        "recall": 0,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      }
+    },
+    "rendered": {
+      "filtered-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 0
+        },
+        "bytes": 165,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.88,
+        "headings": {
+          "expected": 1,
+          "kept": 0
+        },
+        "links": {
+          "expected": 1,
+          "kept": 0
+        },
+        "output_sha256": "f9bd0e9da9e6b044f2ffcf10fabd18235df22f21843979f38230de018346aaf0",
+        "precision": 1,
+        "recall": 0.785714,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "raw-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 7
+        },
+        "bytes": 414,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.888889,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 1,
+          "kept": 1
+        },
+        "output_sha256": "e597fae2e2bc99ce7f7ca15fb5c090e4cecdfcb90aa4bd3d56e948c14df06dac",
+        "precision": 0.8,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "readability-html": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 7
+        },
+        "bytes": 590,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.888889,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 1,
+          "kept": 1
+        },
+        "output_sha256": "3cd0a4fc35e5868cdc0423b481359c401daaa8de0994f04ebf61cdc95bbf90f2",
+        "precision": 0.8,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      }
+    },
+    "short": {
+      "filtered-md": {
+        "boilerplate_tokens": {
+          "expected": 0,
+          "kept": 0
+        },
+        "bytes": 1,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0,
+        "headings": {
+          "expected": 1,
+          "kept": 0
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+        "precision": 0,
+        "recall": 0,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "raw-md": {
+        "boilerplate_tokens": {
+          "expected": 0,
+          "kept": 0
+        },
+        "bytes": 16,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 1,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "2c94a7f8491db4b640d2b51dcd8b7c3b0ca249892927ddd0e7410030c127b33e",
+        "precision": 1,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "readability-html": {
+        "boilerplate_tokens": {
+          "expected": 0,
+          "kept": 0
+        },
+        "bytes": 79,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 1,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "f356c68323f05dae37eff05527f142eb35bf54201fe3549ba8863c97ea3a8a11",
+        "precision": 1,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      }
+    },
+    "technical": {
+      "filtered-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 0
+        },
+        "bytes": 400,
+        "code_language": {
+          "expected": 1,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 1,
+          "kept": 1
+        },
+        "f1": 0.934783,
+        "headings": {
+          "expected": 2,
+          "kept": 0
+        },
+        "links": {
+          "expected": 1,
+          "kept": 0
+        },
+        "output_sha256": "fd843e4c4edb47e39d0b5bef8d6ef32ac4fad6583e75335bc9a86f9d34a05fac",
+        "precision": 1,
+        "recall": 0.877551,
+        "tables": {
+          "expected": 1,
+          "kept": 0
+        }
+      },
+      "raw-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 3
+        },
+        "bytes": 737,
+        "code_language": {
+          "expected": 1,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 1,
+          "kept": 1
+        },
+        "f1": 0.970297,
+        "headings": {
+          "expected": 2,
+          "kept": 2
+        },
+        "links": {
+          "expected": 1,
+          "kept": 1
+        },
+        "output_sha256": "37f73e1b815448edf0de5e83e156174c09efc6fb801a0562e4f21709a88c50a6",
+        "precision": 0.942308,
+        "recall": 1,
+        "tables": {
+          "expected": 1,
+          "kept": 0
+        }
+      },
+      "readability-html": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 7
+        },
+        "bytes": 1033,
+        "code_language": {
+          "expected": 1,
+          "kept": 1
+        },
+        "code_text": {
+          "expected": 1,
+          "kept": 1
+        },
+        "f1": 0.933333,
+        "headings": {
+          "expected": 2,
+          "kept": 2
+        },
+        "links": {
+          "expected": 1,
+          "kept": 1
+        },
+        "output_sha256": "d828dddd6cdad6100a2a8d33db5698308215e5ab66fd333030b4e4f1c4f89a4e",
+        "precision": 0.875,
+        "recall": 1,
+        "tables": {
+          "expected": 1,
+          "kept": 1
+        }
+      }
+    },
+    "unicode": {
+      "filtered-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 0
+        },
+        "bytes": 308,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.857143,
+        "headings": {
+          "expected": 1,
+          "kept": 0
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "e225690f93e5cd0b2378962ba3123f59d2520949ad7d1107d7b3b1c1a930b828",
+        "precision": 1,
+        "recall": 0.75,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "raw-md": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 7
+        },
+        "bytes": 583,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.872727,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "6803026772a9dfd5a6d3d03758e86257dc02572298a4f792a66b32baba53a1de",
+        "precision": 0.774194,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      },
+      "readability-html": {
+        "boilerplate_tokens": {
+          "expected": 7,
+          "kept": 7
+        },
+        "bytes": 748,
+        "code_language": {
+          "expected": 0,
+          "kept": 0
+        },
+        "code_text": {
+          "expected": 0,
+          "kept": 0
+        },
+        "f1": 0.872727,
+        "headings": {
+          "expected": 1,
+          "kept": 1
+        },
+        "links": {
+          "expected": 0,
+          "kept": 0
+        },
+        "output_sha256": "d11f3666981237c1981c49a586ee9b7236441e999b4db64ddcce333329e609ef",
+        "precision": 0.774194,
+        "recall": 1,
+        "tables": {
+          "expected": 0,
+          "kept": 0
+        }
+      }
+    }
+  },
+  "macro_average": {
+    "filtered-md": {
+      "boilerplate_tokens": {
+        "expected": 40,
+        "kept": 0
+      },
+      "bytes": 1414,
+      "code_language": {
+        "expected": 1,
+        "kept": 0
+      },
+      "code_text": {
+        "expected": 1,
+        "kept": 1
+      },
+      "f1": 0.769276,
+      "headings": {
+        "expected": 7,
+        "kept": 0
+      },
+      "links": {
+        "expected": 2,
+        "kept": 0
+      },
+      "precision": 0.833333,
+      "recall": 0.71735,
+      "tables": {
+        "expected": 1,
+        "kept": 0
+      }
+    },
+    "raw-md": {
+      "boilerplate_tokens": {
+        "expected": 40,
+        "kept": 36
+      },
+      "bytes": 2879,
+      "code_language": {
+        "expected": 1,
+        "kept": 0
+      },
+      "code_text": {
+        "expected": 1,
+        "kept": 1
+      },
+      "f1": 0.915583,
+      "headings": {
+        "expected": 7,
+        "kept": 7
+      },
+      "links": {
+        "expected": 2,
+        "kept": 2
+      },
+      "precision": 0.849973,
+      "recall": 1,
+      "tables": {
+        "expected": 1,
+        "kept": 0
+      }
+    },
+    "readability-html": {
+      "boilerplate_tokens": {
+        "expected": 40,
+        "kept": 28
+      },
+      "bytes": 3206,
+      "code_language": {
+        "expected": 1,
+        "kept": 1
+      },
+      "code_text": {
+        "expected": 1,
+        "kept": 1
+      },
+      "f1": 0.772167,
+      "headings": {
+        "expected": 7,
+        "kept": 6
+      },
+      "links": {
+        "expected": 2,
+        "kept": 2
+      },
+      "precision": 0.722088,
+      "recall": 0.833333,
+      "tables": {
+        "expected": 1,
+        "kept": 1
+      }
+    }
+  },
+  "versions": {
+    "beautifulsoup4": "4.14.3",
+    "crawl4ai": "0.9.4",
+    "lxml": "6.2.1",
+    "lxml-html-clean": "0.4.7",
+    "markdown-it-py": "4.3.0",
+    "readability-lxml": "0.8.4.1"
+  }
+}
