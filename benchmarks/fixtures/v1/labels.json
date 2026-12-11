@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "base_url": "https://fixture.test/",
+  "fixtures": [
+    {
+      "id": "technical",
+      "html": "technical.html",
+      "main": [
+        "Build guide",
+        "A reproducible build resolves locked dependencies before invoking the compiler. This prevents accidental differences between development and continuous integration.",
+        "Example configuration",
+        "Use the local cache only for immutable inputs and check the recorded digest before accepting a previously generated artifact. See the configuration guide for additional settings."
+      ],
+      "headings": [
+        [
+          "h1",
+          "Build guide"
+        ],
+        [
+          "h2",
+          "Example configuration"
+        ]
+      ],
+      "code": [
+        {
+          "language": "python",
+          "text": "def build():\n    if ready:\n        return \"ok\"\n    return \"wait\"\n"
+        }
+      ],
+      "tables": [
+        [
+          [
+            "Mode",
+            "Workers"
+          ],
+          [
+            "debug",
+            "1"
+          ],
+          [
+            "release",
+            "4"
+          ]
+        ]
+      ],
+      "links": [
+        [
+          "configuration guide",
+          "https://fixture.test/configuration"
+        ]
+      ],
+      "boilerplate": [
+        "Portal Billing Partners",
+        "Copyright directory advertisements newsletter."
+      ]
+    },
+    {
+      "id": "navigation",
+      "html": "navigation.html",
+      "main": [
+        "Observation archive",
+        "The archive keeps signed records for each observation so a researcher can trace changes back to the original source. Records remain available after the experiment ends."
+      ],
+      "headings": [
+        [
+          "h1",
+          "Observation archive"
+        ]
+      ],
+      "boilerplate": [
+        "Catalog Marketplace Account Community Pricing Careers Support Contact",
+        "Copyright directory advertisements newsletter."
+      ]
+    },
+    {
+      "id": "short",
+      "html": "short.html",
+      "main": [
+        "Status",
+        "Ready."
+      ],
+      "headings": [
+        [
+          "h1",
+          "Status"
+        ]
+      ],
+      "boilerplate": []
+    },
+    {
+      "id": "article",
+      "html": "article.html",
+      "main": [
+        "Observatory report",
+        "The observatory opened its new instrument in spring. The team recorded a sequence of exposures under stable atmospheric conditions, then corrected each image using reference measurements.",
+        "The results show consistent patterns across the collected samples. Independent observers repeated the measurements and deposited their notes in a shared archive for later comparison."
+      ],
+      "headings": [
+        [
+          "h1",
+          "Observatory report"
+        ]
+      ],
+      "boilerplate": [
+        "Portal Billing Partners",
+        "Copyright directory advertisements newsletter."
+      ]
+    },
+    {
+      "id": "unicode",
+      "html": "unicode.html",
+      "main": [
+        "Многоязычные данные",
+        "Исследователь сохраняет исходные данные и проверяет контрольные суммы перед обработкой. Это позволяет воспроизводить результаты и обнаруживать повреждённые записи.",
+        "日本語の文章も保存されます。 Café, naïve, résumé."
+      ],
+      "headings": [
+        [
+          "h1",
+          "Многоязычные данные"
+        ]
+      ],
+      "boilerplate": [
+        "Portal Billing Partners",
+        "Copyright directory advertisements newsletter."
+      ]
+    },
+    {
+      "id": "rendered",
+      "html": "rendered.html",
+      "main": [
+        "Rendered measurements",
+        "The rendered panel contains measurements received by the application. Each value includes its source identifier and a descriptive label for reproducible inspection.",
+        "Read the complete record."
+      ],
+      "headings": [
+        [
+          "h1",
+          "Rendered measurements"
+        ]
+      ],
+      "links": [
+        [
+          "Read the complete record",
+          "https://fixture.test/records"
+        ]
+      ],
+      "boilerplate": [
+        "Portal Billing Partners",
+        "Copyright directory advertisements newsletter."
+      ]
+    }
+  ]
+}
