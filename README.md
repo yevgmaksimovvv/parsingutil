@@ -53,7 +53,10 @@ output/
 Files are flat within the dataset folder, not a URL directory tree.
 File names include a site code, the last path component and a truncated
 MD5 of the URL. Markdown starts with a YAML metadata envelope; HTML uses the same envelope
-inside a comment. Schema version 2 retains the `URL` and `Заголовок` keys
+inside a comment. Non-printable YAML characters (including U+FFFE and U+FFFF)
+are escaped reversibly; invalid Unicode surrogate code points cause an explicit
+metadata serialization failure instead of altering the title or source URL.
+Schema version 2 retains the `URL` and `Заголовок` keys
 and adds `requested_format`, `actual_format`, `fallback_reason` and
 `content_sha256` (SHA-256 of the exact UTF-8 body, excluding metadata).
 The registry still maps normalized URLs to `hash` (SHA-256 of the whole
@@ -70,6 +73,10 @@ missing artifact verification, HTTP status and redirect scope, fresh fetches,
 and accurate run status are tracked in #5–#6.
 Filtered Markdown falls back to raw only if filtered output is missing,
 blank or a known generator failure; metadata and logs record the reason.
+Crawl4AI 0.9.4 encodes generation failures as text rather than a separate
+per-format error flag. Markdown starting (after whitespace) with a diagnostic
+prefix is conservatively considered failed, even if it is legitimate page
+text. This can cause a false fallback or failed extraction. HTML is unaffected.
 Raw Markdown never substitutes filtered output. Empty/failed extraction
 is not saved; short nonblank content is valid. The pruning heuristic is
 unchanged; see the [quality baseline](benchmarks/README.md).

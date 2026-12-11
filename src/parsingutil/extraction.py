@@ -9,6 +9,8 @@ from bs4 import BeautifulSoup
 
 FORMATS = {"html", "raw-md", "filtered-md"}
 # Crawl4AI 0.9.4 returns these diagnostic strings instead of raising.
+# No per-format error flag is available. Legitimate Markdown beginning with
+# a matching prefix is indistinguishable; conservatively classify it as failed.
 GENERATION_ERRORS = (
     "Error converting HTML to markdown:",
     "Error generating fit markdown:",
@@ -104,12 +106,16 @@ def extract_content(result, content_format: str) -> Extraction:
 
 
 def _yaml_scalar(value) -> str:
+    # YAML 1.2.2 §5.1 excludes literal U+FFFE/U+FFFF and surrogates.
+    # Preserve valid Unicode scalar values via escapes; reject lone surrogates.
+    if isinstance(value, str) and any(0xd800 <= ord(char) <= 0xdfff for char in value):
+        raise ValueError("Metadata contains an invalid Unicode surrogate")
     # JSON double-quoted scalars are YAML-compatible. Escape HTML comment
     # delimiters and YAML line-break/control characters without losing Unicode.
     encoded = json.dumps(value, ensure_ascii=False).replace("--", r"\u002d\u002d")
     return "".join(
-        f"\\u{ord(char):04x}" if char in "<>" or 0x7f <= ord(char) <= 0x9f
-        or char in "\u2028\u2029" or 0xd800 <= ord(char) <= 0xdfff else char
+        f"\\u{ord(char):04x}" if char in "<>\u2028\u2029\ufeff\ufffe\uffff"
+        or 0x7f <= ord(char) <= 0x9f else char
         for char in encoded
     )
 
