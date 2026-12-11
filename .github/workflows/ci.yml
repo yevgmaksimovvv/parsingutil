@@ -1,0 +1,36 @@
+name: CI
+on:
+  push:
+    branches: [main, issue-4-package-ci]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} / Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install baseline
+        run: |
+          python -m pip install 'crawl4ai==0.9.4' 'beautifulsoup4==4.14.3' 'pytest==8.4.2' 'build==1.3.0' 'setuptools==80.9.0' 'wheel==0.45.1'
+          python -m pip check
+          echo LOCK_START
+          python -m pip freeze --all
+          echo LOCK_END
+      - name: Install browser
+        run: python -m playwright install --with-deps chromium
+      - name: Verify baseline
+        run: |
+          python -m py_compile crawler.py
+          python crawler.py --help
+          python -m pytest -vv -m 'not browser'
+          python -m pytest -vv -m browser
