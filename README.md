@@ -87,18 +87,64 @@ File names include a site code, the last path component and a truncated
 MD5 of the URL. Markdown starts with the existing URL/title metadata
 envelope; HTML uses a comment. The registry maps normalized URLs to
 `hash` (SHA-256 of the entire stored file), `last_crawled` and `path`.
-Matching hashes are treated as unchanged. The crawler prints statistics and
-writes DEBUG logs to the log file.
+A page is unchanged only when its registry digest and actual file bytes match
+the new output and the registry update succeeds. Missing or modified registered
+artifacts are repaired; an unregistered file at a generated path is never
+overwritten. The crawler prints statistics and writes a log file.
+
+### Storage safety and recovery
+
+Use a dedicated, trusted output directory. Site codes retain safe legacy
+normalization (e.g. `My Site` → `my_site`); path separators, dot segments,
+reserved device names, the reserved `logs` directory and oversized names are
+rejected. Symlinks, junctions, hard-linked files and case/Unicode filename
+collisions are rejected at managed paths. Registry records must point to the
+generated Markdown or HTML filename for that URL inside the dataset; corrupt,
+duplicate or out-of-scope records stop the crawl. Existing valid records retain
+their paths, hash format and timestamps. Relative legacy paths are interpreted
+from the original working directory; do not move a dataset without adjusting
+its registry paths.
+
+A persistent empty `.dataset.lock` file is used for exclusive, nonblocking
+OS-level transaction locks. Each write reloads the registry under the lock,
+so separate crawls cannot commit overlapping transactions or lose another
+committed entry. The lock is automatically released when the process exits.
+A competing transaction fails rather than waits. Direct edits to the dataset
+while crawling are unsupported.
+
+For a changed page, a durable `.pending.json` records the previous and
+intended registry records and the previous artifact digest. The artifact and
+registry are each written through a flushed temporary file in their own
+directory and atomically replaced. On the next run, recovery completes the
+registry commit if the new artifact digest matches, or discards the journal
+if the old state is intact. Unexpected state is rejected without deleting
+files. Recovery is roll-forward after artifact replacement, not a version
+history or rollback of the previous artifact. A persistence failure stops the
+crawl and returns exit status 1.
+Keep the journal for recovery; do not delete or edit it to bypass a conflict.
+
+The registry tracks one active artifact per URL. Changing format keeps the
+previous file; switching back to an unregistered filename that still exists
+fails safely. Use a separate site code for separate formats or explicitly move
+the old file yourself. No automatic artifact deletion or migration is performed.
+On POSIX, each managed directory entry is made durable by syncing its parent
+before proceeding down the path. Preparation also syncs existing ancestors,
+and transaction entry rechecks their durability, including directories left
+by an interrupted or failed preparation. Directory synchronization errors
+abort preparation or the transaction; they are not reported as success.
+Artifact and registry replacements and journal removal sync the containing
+directory. This requires a filesystem that supports directory fsync and
+permission to open the ancestors for synchronization. Crash durability
+depends on the filesystem and storage honoring fsync; Windows/macOS and
+physical power-loss behavior are not tested. Protection assumes no adversarial
+concurrent filesystem edits by external programs.
 
 ## Known limitations
 
-Use trusted sites and safe site codes; path containment, atomic writes and
-missing artifact verification remain tracked in #5. Actual extraction format
-and quality remain tracked in #7. The extraction-only path cannot recover
+Actual extraction format and quality remain tracked in #7. The extraction-only path cannot recover
 client-rendered content; safe live browser networking requires a separately
 approved request-mediation architecture.
 Filtered Markdown can fall back to raw Markdown (and vice versa).
-The registry is not transactional; unchanged-file verification belongs to #5.
 A completed run does not guarantee complete dataset coverage.
 
 ## Development

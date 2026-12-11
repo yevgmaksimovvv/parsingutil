@@ -62,8 +62,9 @@ def test_file_identity(tmp_path):
 
 def test_registry_round_trip(crawler):
     url = crawler.base_url
-    record = {"hash": "abc", "last_crawled": "2026-01-01T00:00:00",
-              "path": str(Path(crawler.site_output_dir) / "данные.md")}
+    record = {"hash": hashlib.sha256("данные".encode()).hexdigest(),
+              "last_crawled": "2026-01-01T00:00:00",
+              "path": url_to_file_path(url, crawler.site_code, crawler.site_output_dir)}
     crawler.registry[url] = record
     save_registry(crawler.registry_path, crawler.registry, crawler.logger)
     assert load_registry(crawler.registry_path, crawler.logger) == {url: record}

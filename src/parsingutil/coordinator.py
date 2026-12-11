@@ -8,26 +8,36 @@ from collections import defaultdict, deque
 from .adapter import CrawlError, HTTPFetcher, HTMLExtractor, RobotsDenied
 from .urls import extract_links, origin, validate_seed
 from .extraction import extract_content, extract_title, format_page
-from .persistence import resolve_site_code, load_registry, persist_page
+from .persistence import PersistenceError, resolve_site_code, prepare_output, load_dataset, persist_page
 
 MAX_PAGES = 10000
 MAX_PAGE_TIMEOUT_MS = 300000
 
 
 def setup_logging(output_dir: str, site_code: str) -> logging.Logger:
-    log_dir = os.path.join(output_dir, "logs")
-    os.makedirs(log_dir, exist_ok=True)
-    logger = logging.getLogger("crawler")
-    logger.setLevel(logging.INFO)
-    for handler in list(logger.handlers):
-        logger.removeHandler(handler)
-        handler.close()
-    formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-    for handler in (logging.FileHandler(os.path.join(log_dir, f"{site_code}.log"), encoding="utf-8"),
-                    logging.StreamHandler()):
-        handler.setFormatter(formatter)
-        logger.addHandler(handler)
+    """Настраивает логирование: файл (DEBUG) и консоль (INFO)."""
+    log_file = prepare_output(output_dir, site_code)
+
+    formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
+
+    logger = logging.Logger('crawler')
+    logger.setLevel(logging.DEBUG)
+
+    try:
+        file_handler = logging.FileHandler(log_file, encoding='utf-8')
+    except OSError as exc:
+        raise PersistenceError(f'Cannot open dataset log: {exc}') from exc
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(formatter)
+    logger.addHandler(file_handler)
+
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_handler.setFormatter(formatter)
+    logger.addHandler(console_handler)
+
     return logger
+
 
 
 def validate_limits(max_pages: int, page_timeout_ms: int) -> None:
@@ -47,21 +57,21 @@ class SiteCrawler:
         validate_limits(max_pages, page_timeout_ms)
         if content_format not in ("html", "raw-md", "filtered-md"):
             raise ValueError("Invalid content format")
-        self.site_code = resolve_site_code(self.base_url, site_code)
+        self.site_code = resolve_site_code(base_url, site_code)
         self.max_pages = max_pages
-        self.output_dir = output_dir
+        self.output_dir = os.path.normpath(output_dir)
         self.content_format = content_format
         self.page_timeout_ms = page_timeout_ms
         self.ignore_robots = ignore_robots
         self.allow_local = allow_local
-        self.site_output_dir = os.path.join(output_dir, self.site_code)
-        self.logger = setup_logging(output_dir, self.site_code)
+        self.site_output_dir = os.path.join(self.output_dir, self.site_code)
+        self.logger = logging.Logger('crawler')
         self.registry_path = os.path.join(self.site_output_dir, "registry.json")
-        self.registry = load_registry(self.registry_path, self.logger)
+        self.registry = {}
         self.stats = {
             "start_time": time.monotonic(), "end_time": None,
             "considered": 0, "attempted": 0, "success": 0, "persisted": 0,
-            "failed": 0, "errors": defaultdict(int), "saved_files": [],
+            "failed": 0, "persistence_failed": 0, "errors": defaultdict(int), "saved_files": [],
             "links_found": 0, "links_added": 0, "queue_remaining": 0,
             "queue_limited": 0, "skipped_unchanged": 0,
             "skipped_by_robots": 0, "skipped_duplicate": 0,
@@ -122,6 +132,9 @@ class SiteCrawler:
             else:
                 self.stats["saved_files"].append(file_path)
             self.logger.info("Page %d persisted%s", self.stats["considered"], " (unchanged)" if unchanged else "")
+        except PersistenceError:
+            self.stats['persistence_failed'] += 1
+            self._record_error('Persistence error')
         except CrawlError as error:
             self._record_error(str(error))
         except Exception as error:
@@ -130,13 +143,24 @@ class SiteCrawler:
             self._record_error(type(error).__name__)
 
     async def crawl(self) -> int:
-        os.makedirs(self.site_output_dir, exist_ok=True)
+        self.logger = setup_logging(self.output_dir, self.site_code)
+        try:
+            self.registry = load_dataset(self.registry_path, self.logger)
+            return await self._run_crawl()
+        finally:
+            for handler in list(self.logger.handlers):
+                self.logger.removeHandler(handler)
+                handler.close()
+
+    async def _run_crawl(self) -> int:
         extractor = HTMLExtractor()
         async with HTTPFetcher(
             self.base_url, self.page_timeout_ms, self.ignore_robots, self.allow_local
         ) as fetcher:
             while self.queue and self.stats["considered"] < self.max_pages:
                 await self._crawl_page(fetcher, extractor, self.queue.popleft())
+                if self.stats['persistence_failed']:
+                    break
         self.stats["end_time"] = time.monotonic()
         self.stats["queue_remaining"] = len(self.queue)
         print(

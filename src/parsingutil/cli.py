@@ -5,6 +5,7 @@ import asyncio
 
 from .coordinator import MAX_PAGES, crawl_site, validate_limits
 from .urls import validate_seed
+from .persistence import PersistenceError
 
 
 def main() -> None:
@@ -30,9 +31,11 @@ def main() -> None:
         parser.error("Invalid starting URL, destination or limits")
     try:
         status = asyncio.run(crawl_site(
-            seed, args.site_code, args.max_pages, args.output_dir, args.content_format,
+            args.base_url, args.site_code, args.max_pages, args.output_dir, args.content_format,
             args.page_timeout * 1000, args.ignore_robots, args.allow_local,
         ))
+    except PersistenceError:
+        parser.exit(1, 'Persistence error: dataset could not be safely initialized\n')
     except (OSError, ValueError) as error:
         parser.exit(1, f"Crawl initialization failed: {type(error).__name__}\n")
     raise SystemExit(status)
