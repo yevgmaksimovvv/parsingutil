@@ -88,7 +88,7 @@ class SiteCrawler:
         self.base_url = base_url
         self.site_code = resolve_site_code(base_url, site_code)
         self.max_pages = max_pages
-        self.output_dir = output_dir
+        self.output_dir = os.path.normpath(output_dir)
         self.content_format = content_format  # html | raw-md | filtered-md
         self.page_timeout_ms = page_timeout_ms
         self.ignore_robots = ignore_robots

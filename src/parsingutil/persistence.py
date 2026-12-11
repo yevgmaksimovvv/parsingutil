@@ -105,15 +105,24 @@ def _directory(path, *, create=False) -> Path:
 
 
 def _name_key(name: str) -> str:
-    return unicodedata.normalize("NFC", name).casefold()
+    return unicodedata.normalize("NFC", name).casefold().rstrip(". ")
 
 
-def _child(directory, name: str, *, is_directory=False) -> Path:
+def _directory_index(directory: Path) -> dict[str, list[str]]:
+    index: dict[str, list[str]] = {}
+    for entry in directory.iterdir():
+        index.setdefault(_name_key(entry.name), []).append(entry.name)
+    return index
+
+
+def _child(directory, name: str, *, is_directory=False, entries=None) -> Path:
     parent = _directory(directory)
     _portable_name(name)
-    for entry in parent.iterdir():
-        if entry.name != name and _name_key(entry.name) == _name_key(name):
-            raise PersistenceError(f"Portable filename collision: {entry.name!r} and {name!r}")
+    if entries is None:
+        entries = _directory_index(parent)
+    for existing in entries.get(_name_key(name), ()):
+        if existing != name:
+            raise PersistenceError(f"Portable filename collision: {existing!r} and {name!r}")
     path = parent / name
     info = _stat(path)
     if info is not None:
@@ -143,7 +152,7 @@ def url_to_file_path(url: str, site_code: str, site_output_dir: str, ext: str = 
     name = _artifact_name(url, site_code, ext)
     _directory(site_output_dir, create=True)
     _child(site_output_dir, name)
-    return os.path.join(site_output_dir, name)
+    return os.path.normpath(os.path.join(site_output_dir, name))
 
 
 @contextmanager
@@ -219,7 +228,7 @@ def _valid_hash(value) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def _record_path(url: str, record: dict, directory: Path) -> Path:
+def _record_path(url: str, record: dict, directory: Path, entries=None) -> Path:
     if not isinstance(url, str) or not url or not isinstance(record, dict):
         raise PersistenceError("Invalid registry entry")
     if not _valid_hash(record.get("hash")):
@@ -239,15 +248,19 @@ def _record_path(url: str, record: dict, directory: Path) -> Path:
     expected = _artifact_name(url, directory.name, ext)
     if path != directory / expected:
         raise PersistenceError(f"Registry path does not match the generated artifact: {raw!r}")
-    return _child(directory, expected)
+    target = _child(directory, expected, entries=entries)
+    if Path(raw).resolve(strict=False) != target:
+        raise PersistenceError(f"Registry path resolves outside its generated path: {raw!r}")
+    return target
 
 
 def _validate_registry(registry, directory: Path) -> None:
     if not isinstance(registry, dict):
         raise PersistenceError("Registry must be a JSON object")
     owners = set()
+    entries = _directory_index(directory)
     for url, record in registry.items():
-        path = _record_path(url, record, directory)
+        path = _record_path(url, record, directory, entries)
         key = _name_key(path.name)
         if key in owners:
             raise PersistenceError(f"Multiple registry entries own {path.name}")
@@ -364,7 +377,7 @@ def persist_page(
             owned = before is not None and _record_path(normalized_url, before, directory) == target
             for other_url, record in current.items():
                 if other_url != normalized_url and _name_key(
-                        _record_path(other_url, record, directory).name) == _name_key(name):
+                        _absolute(record["path"]).name) == _name_key(name):
                     raise PersistenceError(f"Artifact already owned by another URL: {name}")
 
             actual = _digest(target)
@@ -373,7 +386,7 @@ def persist_page(
             content = file_content.encode("utf-8")
             digest = hashlib.sha256(content).hexdigest()
             unchanged = owned and before["hash"] == digest and actual == digest
-            file_path = before["path"] if owned else os.path.join(site_output_dir, name)
+            file_path = before["path"] if owned else os.path.normpath(os.path.join(site_output_dir, name))
             timestamp = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat()
             after = {**(before or {}), "hash": digest, "last_crawled": timestamp, "path": file_path}
             updated = dict(current)
