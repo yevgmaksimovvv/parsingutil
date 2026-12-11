@@ -186,9 +186,11 @@ class HTTPFetcher:
                             break
                         if step == MAX_REDIRECTS:
                             raise CrawlError("Robots redirect limit")
-                        # RFC 9309 permits robots redirects across authorities.
-                        # They still use the same validated, bounded transport.
+                        # The product deliberately applies stricter origin scope
+                        # to robots redirects than RFC 9309's recommendation.
                         current = self._redirect(current, response)
+                        if origin(current) != key:
+                            raise CrawlError('Robots redirect outside origin')
                         await self._redirect_wait(response)
                 if 200 <= response.status < 300:
                     self.robots[key] = RobotsRules(response.body.decode("utf-8-sig", errors="replace"))
@@ -249,6 +251,21 @@ class HTTPFetcher:
         raise CrawlError("Redirect limit")
 
 
+def create_extraction_config() -> CrawlerRunConfig:
+    """Shared extraction settings, independent of acquisition/rendering."""
+    return CrawlerRunConfig(
+        cache_mode=CacheMode.BYPASS,
+        markdown_generator=DefaultMarkdownGenerator(
+            content_filter=PruningContentFilter(
+                threshold=0.5, threshold_type="fixed", min_word_threshold=10
+            )
+        ),
+        exclude_external_links=True,
+        simulate_user=False,
+        verbose=False,
+    )
+
+
 class HTMLExtractor:
     """Use Crawl4AI's supported HTML processing path, with no browser launch."""
 
@@ -261,17 +278,7 @@ class HTMLExtractor:
             config=BrowserConfig(verbose=False, enable_stealth=False),
             logger=logger,
         )
-        self.config = CrawlerRunConfig(
-            cache_mode=CacheMode.BYPASS,
-            markdown_generator=DefaultMarkdownGenerator(
-                content_filter=PruningContentFilter(
-                    threshold=0.5, threshold_type="fixed", min_word_threshold=10
-                )
-            ),
-            exclude_external_links=True,
-            simulate_user=False,
-            verbose=False,
-        )
+        self.config = create_extraction_config()
 
     async def extract(self, page: FetchedPage):
         result = await self.crawler.aprocess_html(

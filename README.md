@@ -50,8 +50,8 @@ use environment proxies or cookies, and validates TLS. Explicit `--allow-local`
 permits trusted private/loopback fixtures; link-local and multicast remain blocked.
 
 The crawler identifies as `parsingutil`, checks robots.txt per origin, follows
-at most five robots redirects (including across authorities as allowed by RFC
-9309), and fails closed on network errors, 5xx, 401, 403 and 429. Other 4xx
+at most five same-origin robots redirects (stricter than RFC 9309's redirect
+recommendation), and fails closed on network errors, 5xx, 401, 403 and 429. Other 4xx
 responses mean robots is unavailable. Requests are sequential with at least
 one second between starts per origin. 429 and 5xx permit one retry, respecting
 Retry-After up to 30 seconds; longer or invalid delays end the attempt. Robots
@@ -67,8 +67,16 @@ The page limit counts considered URLs, including robots skips, not HTTP
 requests. Attempted counts page fetches started; persisted includes unchanged
 pages; robots skips, duplicate final URLs, pending links and queue-limit skips
 are reported separately. A configured page/queue limit is not a failure.
-The final URL identifies each stored page. Failed retrieval does not replace
-existing artifacts.
+Storage uses the canonical requested URL, not the redirect destination. The
+validated final URL supplies source attribution and relative-link resolution.
+Distinct requested URLs reaching the same final page remain distinct. A
+successful re-crawl uses the uniquely equivalent legacy key and its filename
+when possible. A conflicting or lossy legacy identity stops the transaction;
+no automatic merge, rename or removal occurs. Newly verified records include
+an optional canonical_requested_url field, distinguishing known identities from
+unproven historical keys. Default dataset naming follows the original seed;
+if the canonical-derived folder also exists under a different name, specify
+--site-code explicitly. Failed retrieval does not replace existing artifacts.
 
 ## Output
 

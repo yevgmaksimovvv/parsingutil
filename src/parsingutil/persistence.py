@@ -386,6 +386,54 @@ def load_dataset(registry_path: str, logger: logging.Logger) -> dict:
         raise PersistenceError(f"Cannot recover dataset: {exc}") from exc
 
 
+def _select_storage_key(requested_url: str, canonical: str, registry: dict) -> str:
+    """Choose a stable requested identity while holding the dataset lock.
+
+    New observations record their known canonical requested identity. Legacy
+    records have no such proof; the old lossy normalizer is only a collision
+    detector, never a source of equivalence.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+    from crawl4ai.utils import normalize_url_for_deep_crawl as legacy_normalize
+    from .urls import normalize_url_for_deep_crawl as normalize
+
+    if normalize(requested_url) != canonical:
+        raise PersistenceError("Requested identity disagrees with canonical key")
+
+    possible_legacy = set()
+    for candidate in (requested_url, canonical):
+        parts = urlsplit(candidate)
+        # urllib.parse.urljoin in the old normalizer can collapse repeated
+        # slashes in relative paths before the absolute URL was persisted.
+        collapsed = urlunsplit(parts._replace(path=re.sub(r"/{2,}", "/", parts.path)))
+        for spelling in (candidate, collapsed):
+            try:
+                possible_legacy.add(normalize(legacy_normalize(spelling, spelling)))
+            except (ValueError, UnicodeError, TypeError):
+                continue
+
+    equivalent = []
+    uncertain = False
+    for key, record in registry.items():
+        try:
+            identity = normalize(key)
+        except (ValueError, UnicodeError):
+            if key == canonical:
+                raise PersistenceError("Invalid stored URL identity") from None
+            continue
+        if "canonical_requested_url" in record:
+            if record["canonical_requested_url"] != identity:
+                raise PersistenceError("Invalid recorded canonical requested identity")
+            # This entry is a known observation of a distinct requested URL.
+        elif identity != canonical and identity in possible_legacy:
+            uncertain = True
+        if identity == canonical:
+            equivalent.append(key)
+    if uncertain or len(equivalent) > 1:
+        raise PersistenceError("Ambiguous legacy URL identity; no artifact written")
+    return equivalent[0] if equivalent else canonical
+
+
 def persist_page(
     url: str,
     normalized_url: str,
@@ -396,15 +444,19 @@ def persist_page(
     registry: dict,
     registry_path: str,
     logger: logging.Logger,
+    *, canonical_identity: bool = False,
 ) -> tuple[bool, str]:
     """Commit a page under an exclusive lock, then update the caller's state."""
     try:
         directory = _directory(site_output_dir)
         if directory.name != site_code or _absolute(registry_path) != directory / _REGISTRY:
             raise PersistenceError("Dataset and registry paths disagree")
-        name = _artifact_name(normalized_url, site_code, ext)
         with dataset_lock(directory):
             current = _recover(registry_path, logger)
+            canonical = normalized_url
+            if canonical_identity:
+                normalized_url = _select_storage_key(url, canonical, current)
+            name = _artifact_name(normalized_url, site_code, ext)
             target = _child(directory, name)
             before = current.get(normalized_url)
             owned = before is not None and _record_path(normalized_url, before, directory) == target
@@ -422,6 +474,8 @@ def persist_page(
             file_path = before["path"] if owned else os.path.normpath(os.path.join(site_output_dir, name))
             timestamp = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat()
             after = {**(before or {}), "hash": digest, "last_crawled": timestamp, "path": file_path}
+            if canonical_identity:
+                after["canonical_requested_url"] = canonical
             updated = dict(current)
             updated[normalized_url] = after
             _validate_registry(updated, directory)

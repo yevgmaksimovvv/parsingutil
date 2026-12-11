@@ -219,19 +219,20 @@ def test_safe_redirect_and_relative_links(tmp_path):
         crawler, status = run_crawl(url, tmp_path)
         assert status == 0
         assert hits["/docs/index"] == hits["/docs/next"] == 1
-        assert set(crawler.registry) == {url + "docs/index", url + "docs/next"}
+        assert set(crawler.registry) == {url, url + "docs/next"}
+        assert "URL: " + url + "docs/index" in Path(crawler.registry[url]["path"]).read_text()
         assert crawler.stats["attempted"] == crawler.stats["persisted"] == 2
 
 
 @pytest.mark.integration
-def test_robots_redirect_across_authorities(tmp_path):
+def test_robots_redirect_across_authorities_is_blocked(tmp_path):
     with site({"/rules": (200, {}, b"User-agent: *\nDisallow: /\n")}) as (other, other_hits):
         with site({"/robots.txt": (302, {"Location": other + "rules"}, b""), "/": OK}) as (url, hits):
             crawler, status = run_crawl(url, tmp_path)
             assert status == 1
             assert hits["/"] == 0
-            assert other_hits["/rules"] == 1
-            assert crawler.stats["skipped_by_robots"] == 1
+            assert other_hits["/rules"] == 0
+            assert crawler.stats["failed"] == 1
 
 
 @pytest.mark.integration
@@ -404,3 +405,34 @@ def test_playwright_route_redirect_limitation():
             assert seed in routed
             assert target + "target" not in routed
             assert hits["/target"] == 1
+
+
+@pytest.mark.integration
+def test_distinct_requested_urls_same_final_document(tmp_path):
+    html = b"<html><body><p>Useful data.</p><a href='/one'>one</a><a href='/two'>two</a></body></html>"
+    with site({"/robots.txt": ROBOTS, "/": (200, {"Content-Type": "text/html"}, html),
+               "/one": (302, {"Location": "/final"}, b""),
+               "/two": (302, {"Location": "/final"}, b""), "/final": OK}) as (url, hits):
+        crawler, status = run_crawl(url, tmp_path)
+        assert status == 0
+        assert hits["/final"] == 2
+        assert set(crawler.registry) == {url, url + "one", url + "two"}
+        assert crawler.registry[url + "one"]["path"] != crawler.registry[url + "two"]["path"]
+        for key in ("one", "two"):
+            assert "URL: " + url + "final" in Path(crawler.registry[url + key]["path"]).read_text()
+
+
+@pytest.mark.integration
+def test_requested_identity_stable_when_redirect_changes(tmp_path):
+    responses = {"/robots.txt": ROBOTS, "/": (302, {"Location": "/first"}, b""),
+                 "/first": OK, "/second": OK}
+    with site(responses) as (url, hits):
+        first, status = run_crawl(url, tmp_path)
+        assert status == 0
+        previous = first.registry[url]["path"]
+        responses["/"] = (302, {"Location": "/second"}, b"")
+        second, status = run_crawl(url, tmp_path)
+        assert status == 0
+        assert set(second.registry) == {url}
+        assert second.registry[url]["path"] == previous
+        assert "URL: " + url + "second" in Path(previous).read_text()

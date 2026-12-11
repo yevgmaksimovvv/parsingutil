@@ -53,6 +53,7 @@ class SiteCrawler:
         content_format: str, page_timeout_ms: int, ignore_robots: bool,
         allow_local: bool = False,
     ):
+        self.requested_url = base_url
         self.base_url = validate_seed(base_url, allow_local)
         validate_limits(max_pages, page_timeout_ms)
         if content_format not in ("html", "raw-md", "filtered-md"):
@@ -60,6 +61,10 @@ class SiteCrawler:
         self.site_code = resolve_site_code(base_url, site_code)
         self.max_pages = max_pages
         self.output_dir = os.path.normpath(output_dir)
+        if not site_code or not site_code.strip():
+            canonical_code = resolve_site_code(self.base_url, None)
+            if canonical_code != self.site_code and os.path.lexists(os.path.join(self.output_dir, canonical_code)):
+                raise PersistenceError('Conflicting dataset folder; specify --site-code explicitly')
         self.content_format = content_format
         self.page_timeout_ms = page_timeout_ms
         self.ignore_robots = ignore_robots
@@ -77,7 +82,6 @@ class SiteCrawler:
             "skipped_by_robots": 0, "skipped_duplicate": 0,
         }
         self.visited = set()
-        self.completed = set()
         self.queue = deque([self.base_url])
         self.discovered = {self.base_url}
 
@@ -89,9 +93,6 @@ class SiteCrawler:
     async def _crawl_page(self, fetcher: HTTPFetcher, extractor: HTMLExtractor, url: str):
         self.visited.add(url)
         self.stats["considered"] += 1
-        if url in self.completed:
-            self.stats["skipped_duplicate"] += 1
-            return
         try:
             try:
                 await fetcher.check_robots(url)
@@ -100,14 +101,11 @@ class SiteCrawler:
                 return
             self.stats["attempted"] += 1
             page = await fetcher.fetch(url)
-            if page.url in self.completed:
-                self.stats["skipped_duplicate"] += 1
-                return
             result = await extractor.extract(page)
             links = extract_links(result, page.url, origin(self.base_url))
             self.stats["links_found"] += len(links)
             for link in links:
-                if link in self.discovered or link in self.completed:
+                if link in self.discovered:
                     continue
                 # Bound pending discovery even on link-heavy pages.
                 if len(self.queue) >= self.max_pages:
@@ -121,10 +119,11 @@ class SiteCrawler:
                 raise CrawlError("No content")
             file_content = format_page(content, ext, page.url, extract_title(result))
             unchanged, file_path = persist_page(
-                page.url, page.url, self.site_code, self.site_output_dir, ext,
+                self.requested_url if url == self.base_url else url, url,
+                self.site_code, self.site_output_dir, ext,
                 file_content, self.registry, self.registry_path, self.logger,
+                canonical_identity=True,
             )
-            self.completed.add(page.url)
             self.stats["success"] += 1
             self.stats["persisted"] += 1
             if unchanged:
