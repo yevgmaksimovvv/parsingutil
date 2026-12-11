@@ -39,7 +39,7 @@ jobs:
           python -m pip install -c requirements/dev-${{ matrix.python-version }}.txt -r requirements/benchmark.txt
           python -m pip check
           echo QUALITY_START
-          python -m benchmarks.extraction_quality --check benchmarks/baseline-v1-${{ matrix.python-version }}.json
+          python -m benchmarks.extraction_quality --check benchmarks/baseline-v1.json
           echo QUALITY_END
           python -m benchmarks.extraction_quality --timings
       - name: Install browser

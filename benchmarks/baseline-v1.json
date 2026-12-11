@@ -617,7 +617,7 @@
         "expected": 1,
         "kept": 1
       },
-      "f1": 0.915583,
+      "f1": 0.915582,
       "headings": {
         "expected": 7,
         "kept": 7
@@ -626,7 +626,7 @@
         "expected": 2,
         "kept": 2
       },
-      "precision": 0.849973,
+      "precision": 0.849972,
       "recall": 1,
       "tables": {
         "expected": 1,

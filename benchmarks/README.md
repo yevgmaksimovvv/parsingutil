@@ -51,17 +51,9 @@ threshold or pruning retuning is inferred from this baseline.
 
 Measured on Ubuntu 24.04 with the locked Python 3.11 and 3.12 environments in
 [CI run 48857777308](https://github.com/yevgmaksimovvv/parsingutil/actions/runs/48857777308),
-commit `a069507a296bb9e2e8552faa97938ae275ac90ab`. Reports are recorded separately for each Python environment.
-
-Python 3.11:
-
-| Extractor | Precision | Recall | F1 | Boilerplate | Headings | Code text | Code language | Tables | Links | Bytes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| filtered-md | 0.833 | 0.717 | 0.769 | 0/40 | 0/7 | 1/1 | 0/1 | 0/1 | 0/2 | 1414 |
-| raw-md | 0.850 | 1.000 | 0.916 | 36/40 | 7/7 | 1/1 | 0/1 | 0/1 | 2/2 | 2879 |
-| readability-html | 0.722 | 0.833 | 0.772 | 28/40 | 6/7 | 1/1 | 1/1 | 1/1 | 2/2 | 3206 |
-
-Python 3.12:
+commit `a069507a296bb9e2e8552faa97938ae275ac90ab`. The per-fixture reports were identical. Macro averages use explicit decimal
+half-even rounding of six-place per-fixture metrics to avoid differences in
+floating-point summation across Python versions.
 
 | Extractor | Precision | Recall | F1 | Boilerplate | Headings | Code text | Code language | Tables | Links | Bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -81,7 +73,7 @@ thresholds. No threshold change is included.
 The committed JSON baseline contains all per-fixture metrics, output hashes
 and dependency versions. Re-run and compare exactly:
 
-    python -m benchmarks.extraction_quality --check benchmarks/baseline-v1-3.12.json
+    python -m benchmarks.extraction_quality --check benchmarks/baseline-v1.json
 
 CI checks the report in both locked environments. Update the baseline only
 with an explained fixture, dependency or extraction change. Optional timings

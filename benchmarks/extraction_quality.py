@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from decimal import Decimal, ROUND_HALF_EVEN
 import hashlib
 from importlib.metadata import version
 import json
@@ -122,7 +123,8 @@ def run(timings=False):
     for method in ("raw-md", "filtered-md", "readability-html"):
         rows = [fixture[method] for fixture in report["fixtures"].values()]
         report["macro_average"][method] = {
-            **{metric: round(sum(row[metric] for row in rows) / len(rows), 6)
+            **{metric: float((sum(Decimal(str(row[metric])) for row in rows) / len(rows))
+                       .quantize(Decimal("0.000001"), rounding=ROUND_HALF_EVEN))
                for metric in ("precision", "recall", "f1")},
             **{metric: {key: sum(row[metric][key] for row in rows) for key in ("kept", "expected")}
                for metric in ("boilerplate_tokens", "headings", "code_text", "code_language", "tables", "links")},
