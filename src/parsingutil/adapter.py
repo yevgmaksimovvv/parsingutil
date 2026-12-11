@@ -65,7 +65,7 @@ def _retry_delay(value: str | None) -> float | None:
             seconds = max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
     except (ValueError, TypeError, OverflowError):
         return None
-    return seconds if seconds <= MAX_RETRY_AFTER else None
+    return seconds
 
 
 class HTTPFetcher:
@@ -78,6 +78,8 @@ class HTTPFetcher:
         self.allow_local = allow_local
         self.robots = {}
         self.last_request = {}
+        self.next_allowed = {}
+        self.blocked_origins = set()
 
     def _socket(self, info):
         family, kind, proto, _, sockaddr = info
@@ -117,14 +119,19 @@ class HTTPFetcher:
         key = origin(url)
         # One explicit retry for transient server errors. No auto-redirects.
         for attempt in range(2):
-            elapsed = clock.time() - self.last_request.get(key, float("-inf"))
-            await asyncio.sleep(max(0, MIN_REQUEST_INTERVAL - elapsed))
+            if key in self.blocked_origins:
+                raise CrawlError("Origin deferred by Retry-After")
+            due = max(self.last_request.get(key, float("-inf")) + MIN_REQUEST_INTERVAL,
+                      self.next_allowed.get(key, float("-inf")))
+            await asyncio.sleep(max(0, due - clock.time()))
             self.last_request[key] = clock.time()
             try:
                 async with self.session.get(URL(url, encoded=True), allow_redirects=False) as response:
                     headers = {k.lower(): v for k, v in response.headers.items()}
                     status = response.status
                     if 200 <= status < 300:
+                        if status == 206:
+                            raise CrawlError("Unexpected partial response")
                         if headers.get("content-encoding", "identity").lower() != "identity":
                             raise CrawlError("Unsupported content encoding")
                         if response.content_length is not None and response.content_length > limit:
@@ -137,11 +144,15 @@ class HTTPFetcher:
                         return HTTPResponse(status, headers, bytes(chunks), response.charset)
             except (aiohttp.ClientError, OSError):
                 raise CrawlError("Network error") from None
-            if attempt == 0 and (status == 429 or 500 <= status < 600):
+            if status == 429 or 500 <= status < 600:
                 delay = _retry_delay(headers.get("retry-after"))
                 if delay is not None:
-                    await asyncio.sleep(delay)
-                    continue
+                    if delay > MAX_RETRY_AFTER:
+                        self.blocked_origins.add(key)
+                    else:
+                        self.next_allowed[key] = clock.time() + delay
+                        if attempt == 0:
+                            continue
             return HTTPResponse(status, headers, b"", None)
         raise AssertionError("unreachable")
 
@@ -153,6 +164,13 @@ class HTTPFetcher:
             )
         except (KeyError, ValueError, UnicodeError):
             raise CrawlError("Invalid or blocked redirect") from None
+
+    async def _redirect_wait(self, response: HTTPResponse) -> None:
+        if "retry-after" in response.headers:
+            delay = _retry_delay(response.headers["retry-after"])
+            if delay is None or delay > MAX_RETRY_AFTER:
+                raise CrawlError("Redirect deferred by Retry-After")
+            await asyncio.sleep(delay)
 
     async def check_robots(self, url: str) -> None:
         if self.ignore_robots:
@@ -171,6 +189,7 @@ class HTTPFetcher:
                         # RFC 9309 permits robots redirects across authorities.
                         # They still use the same validated, bounded transport.
                         current = self._redirect(current, response)
+                        await self._redirect_wait(response)
                 if 200 <= response.status < 300:
                     self.robots[key] = RobotsRules(response.body.decode("utf-8-sig", errors="replace"))
                 elif 400 <= response.status < 500 and response.status not in (401, 403, 429):
@@ -193,7 +212,7 @@ class HTTPFetcher:
                 for step in range(MAX_REDIRECTS + 1):
                     if origin(current) != self.base_origin:
                         raise CrawlError("Redirect outside seed origin")
-                    if current in seen or step > MAX_REDIRECTS:
+                    if current in seen:
                         raise CrawlError("Redirect loop or limit")
                     seen.add(current)
                     try:
@@ -205,6 +224,7 @@ class HTTPFetcher:
                         if step == MAX_REDIRECTS:
                             raise CrawlError("Redirect limit")
                         current = self._redirect(current, response)
+                        await self._redirect_wait(response)
                         continue
                     if not 200 <= response.status < 300:
                         raise CrawlError(f"HTTP {response.status}")

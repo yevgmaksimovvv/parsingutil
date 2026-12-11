@@ -99,11 +99,19 @@ def address_allowed(value: str, allow_local: bool) -> bool:
     address = ipaddress.ip_address(value)
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
         address = address.ipv4_mapped
-    if address.is_multicast or address.is_unspecified or address.is_reserved:
+    if address.is_loopback:
+        return allow_local
+    if address.is_multicast or address.is_unspecified or address.is_reserved or address.is_link_local:
         return False
-    if address.is_link_local:
+    # Block IPv6 transition addresses that could route to a non-public IPv4
+    # destination even though ipaddress considers the outer address global.
+    if isinstance(address, ipaddress.IPv6Address) and (
+        address.sixtofour or address.teredo
+        or address in ipaddress.ip_network("64:ff9b::/96")
+        or address in ipaddress.ip_network("64:ff9b:1::/48")
+    ):
         return False
-    return address.is_global or (allow_local and (address.is_private or address.is_loopback))
+    return address.is_global or (allow_local and address.is_private)
 
 
 def validate_seed(url: str, allow_local: bool = False) -> str:

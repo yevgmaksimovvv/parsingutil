@@ -111,7 +111,9 @@ or API key is required.
 python -m pip install -r requirements/dev-3.12.txt  # use dev-3.11.txt for Python 3.11
 python -m pip install --no-deps --no-build-isolation -e .
 python -m pip check
-python -m pytest -m "not browser"
+python -m pytest -m "not browser and not integration"
+python -m pytest -m integration
+python -m playwright install chromium
 python -m pytest -m browser
 python -m build --no-isolation
 ```
@@ -120,5 +122,7 @@ The version-specific development locks pin the complete resolved runtime,
 test and build environment for Ubuntu 24.04. Install the matching lock in a
 fresh virtual environment. Update the locks together with dependency changes.
 The local integration tests exercise real HTTP requests and Crawl4AI extraction.
-They opt into trusted local mode; they do not prove browser mediation.
+They opt into trusted local mode; they do not prove browser mediation. The
+separate Chromium dependency test reproduces the route-handler redirect gap.
+See https://playwright.dev/python/docs/api/class-page#page-route.
 No release or publication is part of this package setup.

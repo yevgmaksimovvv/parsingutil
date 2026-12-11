@@ -70,7 +70,7 @@ def test_registry_round_trip(crawler):
     assert json.loads(Path(crawler.registry_path).read_text(encoding="utf-8")) == {url: record}
 
 
-@pytest.mark.browser
+@pytest.mark.integration
 def test_local_http_crawl(local_site, tmp_path):
     instance = SiteCrawler(local_site, "fixture", 2, str(tmp_path), "raw-md", 30000, False, allow_local=True)
     try:
