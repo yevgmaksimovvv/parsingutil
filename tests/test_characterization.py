@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from parsingutil.coordinator import SiteCrawler
 from parsingutil.extraction import extract_content, extract_title, format_page
@@ -33,7 +34,10 @@ def crawler(tmp_path):
 def test_extraction_formats(format_name, expected):
     result = SimpleNamespace(html="<h1>Title</h1>",
                              markdown=SimpleNamespace(raw_markdown="# Raw", fit_markdown="# Filtered"))
-    assert extract_content(result, format_name) == expected
+    page = extract_content(result, format_name)
+    assert (page.content, page.extension) == expected
+    assert page.requested_format == page.actual_format == format_name
+    assert page.fallback_reason is None
 
 
 def test_title_metadata_and_html():
@@ -81,7 +85,12 @@ def test_local_browser_crawl(local_site, tmp_path):
         assert set(registry) == {local_site, local_site + "about"}
         for url, record in registry.items():
             content = Path(record["path"]).read_text(encoding="utf-8")
-            assert f"URL: {url}" in content
+            _, metadata, body = content.split("---\n", 2)
+            meta = yaml.safe_load(metadata)
+            assert meta["URL"] == url
+            assert meta["requested_format"] == meta["actual_format"] == "raw-md"
+            assert meta["fallback_reason"] is None
+            assert meta["content_sha256"] == hashlib.sha256(body.removeprefix("\n").encode()).hexdigest()
             assert "reproducible datasets" in content
             assert "Пример данных" in content
             assert hashlib.sha256(content.encode("utf-8")).hexdigest() == record["hash"]
@@ -93,12 +102,15 @@ def test_local_browser_crawl(local_site, tmp_path):
 
 def test_source_envelope():
     url = "https://example.test/"
-    assert format_page("# Content", "md", url, "Title") == (
-        "---\nURL: https://example.test/\nЗаголовок: Title\n---\n\n# Content\n"
-    )
-    assert format_page("<p>Content</p>", "html", url, "Title") == (
-        "<!--\n---\nURL: https://example.test/\nЗаголовок: Title\n---\n-->\n<p>Content</p>\n"
-    )
+    page = extract_content(SimpleNamespace(markdown="# Content"), "raw-md")
+    md = format_page(page, url, "Title")
+    _, meta, body = md.split("---\n", 2)
+    assert yaml.safe_load(meta)["URL"] == url
+    assert body == "\n# Content"
+    page = extract_content(SimpleNamespace(html="<p>Content</p>"), "html")
+    html = format_page(page, url, "Title")
+    assert html.startswith("<!--\n---\n")
+    assert html.endswith("-->\n<p>Content</p>")
 
 
 def test_link_normalization():
@@ -107,7 +119,7 @@ def test_link_normalization():
 
 def test_persist_and_reload(crawler):
     url = crawler.base_url
-    content = format_page("Пример", "md", url, "Title")
+    content = format_page(extract_content(SimpleNamespace(markdown="Пример"), "raw-md"), url, "Title")
     args = (url, url, crawler.site_code, crawler.site_output_dir, "md", content,
             crawler.registry, crawler.registry_path, crawler.logger)
     unchanged, path = persist_page(*args)

@@ -186,18 +186,17 @@ class SiteCrawler:
                     except Exception:
                         pass
 
-            content, ext = extract_content(result, self.content_format)
-
-            if not content:
-                self._record_error(url, "Нет контента")
+            page = extract_content(result, self.content_format)
+            if page.status != "ok":
+                self._record_error(url, f"Extraction {page.status}: {page.requested_format}")
                 return
 
-            # Извлекаем заголовок страницы
-            page_title = extract_title(result)
-            self.logger.debug(f"Заголовок страницы: {page_title}")
-            file_content = format_page(content, ext, normalized_url, page_title)
+            if page.fallback_reason:
+                self.logger.info("Extraction fallback %s -> %s (%s)",
+                                 page.requested_format, page.actual_format, page.fallback_reason)
+            file_content = format_page(page, normalized_url, extract_title(result))
             unchanged, file_path = persist_page(
-                url, normalized_url, self.site_code, self.site_output_dir, ext,
+                url, normalized_url, self.site_code, self.site_output_dir, page.extension,
                 file_content, self.registry, self.registry_path, self.logger,
             )
             if unchanged:

@@ -48,7 +48,7 @@ def test_safe_metadata_and_body_digest(requested):
     artifact = format_page(page, url, title)
     if requested == "html":
         assert artifact.count("-->") == 1
-        artifact = artifact.removeprefix("<!--\n").replace("\n-->\n", "\n\n", 1)
+        artifact = artifact.removeprefix("<!--\n").replace("-->\n", "\n", 1)
     _, meta, content = artifact.split("---\n", 2)
     assert yaml.safe_load(meta) == {
         "schema_version": 2, "URL": url, "Заголовок": title,
@@ -57,3 +57,17 @@ def test_safe_metadata_and_body_digest(requested):
     }
     assert content.removeprefix("\n") == body
     assert page.content_sha256 == extract_content(result(body, html=body), requested).content_sha256
+
+
+def test_invalid_format():
+    with pytest.raises(ValueError):
+        extract_content(result("OK"), "unknown")
+
+
+def test_digest_is_independent_of_metadata():
+    page = extract_content(result("OK"), "raw-md")
+    first = format_page(page, "https://one.test", "One")
+    second = format_page(page, "https://two.test", "Two")
+    assert first != second
+    assert page.content_sha256 == hashlib.sha256(b"OK").hexdigest()
+    assert yaml.safe_load(first.split("---\n", 2)[1])["content_sha256"] == yaml.safe_load(second.split("---\n", 2)[1])["content_sha256"]
