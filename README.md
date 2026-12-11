@@ -52,10 +52,14 @@ output/
 
 Files are flat within the dataset folder, not a URL directory tree.
 File names include a site code, the last path component and a truncated
-MD5 of the URL. Markdown starts with the existing URL/title metadata
-envelope; HTML uses a comment. The registry maps normalized URLs to
-`hash` (SHA-256 of the entire stored file), `last_crawled` and `path`.
-Matching hashes are treated as unchanged. The crawler prints statistics and
+MD5 of the URL. Markdown starts with a YAML metadata envelope; HTML uses the same envelope
+inside a comment. Schema version 2 retains the `URL` and `Заголовок` keys
+and adds `requested_format`, `actual_format`, `fallback_reason` and
+`content_sha256` (SHA-256 of the exact UTF-8 body, excluding metadata).
+The registry still maps normalized URLs to `hash` (SHA-256 of the whole
+artifact), `last_crawled` and `path`. Existing artifacts remain readable;
+a successful re-crawl writes v2 in the same path for the same extension.
+Matching artifact hashes are treated as unchanged. The crawler prints statistics and
 writes DEBUG logs to the log file.
 
 ## Known limitations
@@ -63,8 +67,12 @@ writes DEBUG logs to the log file.
 This initial package preserves legacy crawl and storage behavior.
 Use trusted sites and safe site codes; path containment, atomic writes,
 missing artifact verification, HTTP status and redirect scope, fresh fetches,
-and accurate failure/format reporting are tracked in #5–#7.
-Filtered Markdown can fall back to raw Markdown (and vice versa).
+and accurate run status are tracked in #5–#6.
+Filtered Markdown falls back to raw only if filtered output is missing,
+blank or a known generator failure; metadata and logs record the reason.
+Raw Markdown never substitutes filtered output. Empty/failed extraction
+is not saved; short nonblank content is valid. The pruning heuristic is
+unchanged; see the [quality baseline](benchmarks/README.md).
 The registry is not transactional, and cached content may be reused.
 A completed run does not guarantee complete dataset coverage.
 

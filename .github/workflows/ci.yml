@@ -34,6 +34,14 @@ jobs:
           parsingutil --help
       - name: Offline unit tests
         run: python -m pytest -vv -m 'not browser'
+      - name: Benchmark extraction quality
+        run: |
+          python -m pip install -c requirements/dev-${{ matrix.python-version }}.txt -r requirements/benchmark.txt
+          python -m pip check
+          echo QUALITY_START
+          python -m benchmarks.extraction_quality
+          echo QUALITY_END
+          python -m benchmarks.extraction_quality --timings
       - name: Install browser
         run: python -m playwright install --with-deps chromium
       - name: Real browser smoke test
@@ -55,7 +63,7 @@ jobs:
           sdist, = Path("dist").glob("*.tar.gz")
           with tarfile.open(sdist) as archive:
               names = archive.getnames()
-              assert not any(set(n.split("/")) & {".agents", "AGENTS.md", "output", "tests", ".github"} for n in names), names
+              assert not any(set(n.split("/")) & {".agents", "AGENTS.md", "output", "tests", ".github", "benchmarks"} for n in names), names
           PY
       - name: Install wheel in clean environment and invoke CLI
         run: |

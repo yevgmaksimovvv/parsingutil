@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Build guide</title></head>
+<body>
+<nav><a href="/portal">Portal</a> <a href="/billing">Billing</a> <a href="/partners">Partners</a></nav>
+<main><h1>Build guide</h1><p>A reproducible build resolves locked dependencies before invoking the compiler. This prevents accidental differences between development and continuous integration.</p><h2>Example configuration</h2><p>Use the local cache only for immutable inputs and check the recorded digest before accepting a previously generated artifact. See the <a href="/configuration">configuration guide</a> for additional settings.</p><pre><code class="language-python">def build():
+    if ready:
+        return "ok"
+    return "wait"
+</code></pre><table><thead><tr><th>Mode</th><th>Workers</th></tr></thead><tbody><tr><td>debug</td><td>1</td></tr><tr><td>release</td><td>4</td></tr></tbody></table></main>
+<footer>Copyright directory advertisements newsletter.</footer>
+</body></html>

@@ -3,4 +3,5 @@ prune .agents
 prune .github
 prune output
 prune tests
+prune benchmarks
 global-exclude *.py[cod] *.log
