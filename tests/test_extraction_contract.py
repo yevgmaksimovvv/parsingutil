@@ -71,3 +71,48 @@ def test_digest_is_independent_of_metadata():
     assert first != second
     assert page.content_sha256 == hashlib.sha256(b"OK").hexdigest()
     assert yaml.safe_load(first.split("---\n", 2)[1])["content_sha256"] == yaml.safe_load(second.split("---\n", 2)[1])["content_sha256"]
+
+
+@pytest.mark.parametrize("requested", ["raw-md", "html"])
+@pytest.mark.parametrize("character", ["\ufffe", "\uffff", "\x00", "\x1f", "\x7f", "\x85",
+                                       "\u2028", "\u2029", "\ufeff", "\U0001f603", "\U0010ffff"])
+def test_metadata_unicode_round_trip(requested, character):
+    title = f"Title {character} end"
+    url = f"https://example.test/?q={character}"
+    body = "Original body"
+    page = extract_content(result(body, html=body), requested)
+    artifact = format_page(page, url, title)
+    encoded = artifact.encode("utf-8").decode("utf-8")
+    if requested == "html":
+        envelope, _, stored_body = encoded.removeprefix("<!--\n").partition("-->\n")
+        assert "--" not in envelope.removeprefix("---\n").removesuffix("---\n")
+    else:
+        envelope, _, stored_body = encoded.partition("\n---\n")
+        stored_body = stored_body.removeprefix("\n")
+    meta = yaml.safe_load(envelope.removeprefix("---\n").removesuffix("\n---\n"))
+    assert meta["URL"] == url
+    assert meta["Заголовок"] == title
+    assert stored_body == body
+    assert meta["content_sha256"] == hashlib.sha256(body.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("requested", ["raw-md", "html"])
+@pytest.mark.parametrize("character", ["\ud800", "\udfff"])
+def test_metadata_rejects_lone_surrogate(requested, character):
+    page = extract_content(result("OK", html="OK"), requested)
+    with pytest.raises(ValueError, match="surrogate"):
+        format_page(page, "https://example.test/", f"Title {character}")
+    with pytest.raises(ValueError, match="surrogate"):
+        format_page(page, f"https://example.test/{character}", "Title")
+
+
+def test_diagnostic_prefix_is_conservative_and_format_specific():
+    diagnostic = "Error generating fit markdown: troubleshooting example"
+    # Crawl4AI 0.9.4 has no separate error bit for a generator result.
+    # A legitimate page starting with this prefix is indistinguishable.
+    page = extract_content(result("Safe raw text", diagnostic), "filtered-md")
+    assert page.actual_format == "raw-md"
+    assert page.fallback_reason == "filtered_failed"
+    assert extract_content(result(diagnostic), "raw-md").status == "failed"
+    assert extract_content(result("Documentation\n" + diagnostic), "raw-md").status == "ok"
+    assert extract_content(result(html=diagnostic), "html").status == "ok"
