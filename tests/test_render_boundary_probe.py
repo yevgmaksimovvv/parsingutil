@@ -244,7 +244,11 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                 # rather than relying only on the launch option.
                                 await page.goto("chrome://sandbox")
                                 sandbox_text = await page.locator("body").inner_text()
-                                assert any(\n                                    "Layer 1 Sandbox" in line and line.rstrip().endswith("Namespace")\n                                    for line in sandbox_text.splitlines()\n                                ), sandbox_text\n                                for feature in (
+                                assert any(
+                                    "Layer 1 Sandbox" in line and line.rstrip().endswith("Namespace")
+                                    for line in sandbox_text.splitlines()
+                                ), sandbox_text
+                                for feature in (
                                     "PID namespaces",
                                     "Network namespaces", "Seccomp-BPF sandbox",
                                 ):
