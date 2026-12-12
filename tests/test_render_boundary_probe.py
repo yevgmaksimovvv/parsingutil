@@ -320,7 +320,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                         await page.goto(seed + "start", timeout=15000)
                                         assert page.url == seed + "render"
                                         assert await page.locator("#result").inner_text() == "Rendered by JavaScript"
-                                        assert await page.locator("#rendered-link").get_attribute("href") == seed + "next"
+                                        assert await page.locator("#rendered-link").evaluate("(element) => element.href") == seed + "next"
                                         assert observed[seed + "start"] == 1
                                         assert observed[seed + "render"] == 1
 
