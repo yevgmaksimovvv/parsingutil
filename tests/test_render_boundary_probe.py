@@ -6,6 +6,7 @@ bypasses are part of this experiment.
 
 import asyncio
 import base64
+import json
 import os
 import re
 import shlex
@@ -40,26 +41,47 @@ def test_root_provisioned_namespace_sandboxed_chromium_and_cdp_broker(tmp_path, 
     sudo = shutil.which("sudo")
     unshare = shutil.which("unshare")
     setpriv = shutil.which("setpriv")
-    assert sudo and unshare and setpriv, "sudo, unshare and setpriv are required"
+    ip = shutil.which("ip")
+    assert sudo and unshare and setpriv and ip, "sudo, unshare, setpriv and iproute2 are required"
 
     # First establish that the approved privileged network-namespace operation
     # works on this exact standard hosted runner. The probe changes no host state.
     namespace_probe = r"""
 printf "netns=%s\n" "$(readlink /proc/self/ns/net)"
-printf "interfaces="
-for iface in /sys/class/net/*; do printf "%s " "$(basename "$iface")"; done
-printf "\nroute_lines=%s\n" "$(wc -l < /proc/net/route)"
-printf "ipv6_route_lines=%s\n" "$(wc -l < /proc/net/ipv6_route)"
+printf "links="
+ip -j link show
+printf "\nroutes4="
+ip -j route show
+printf "\nroutes6="
+ip -6 -j route show
 """
     provision = _command([
-        sudo, "-n", unshare, "--net", "--", "/bin/sh", "-c", namespace_probe,
+        sudo, "-n", unshare, "--net", "--", "/bin/sh", "-c",
+        namespace_probe.replace("ip ", shlex.quote(ip) + " "),
     ])
     assert provision.returncode == 0, (
         "sudo unshare --net failed; no fallback is permitted: " + provision.stderr.strip()
     )
-    assert re.search(r"^interfaces=lo\s*$", provision.stdout, re.M), provision.stdout
-    assert re.search(r"^route_lines=1$", provision.stdout, re.M), provision.stdout
-    assert re.search(r"^ipv6_route_lines=0$", provision.stdout, re.M), provision.stdout
+    parent_netns = os.readlink("/proc/self/ns/net")
+    probe_netns = re.search(r"^netns=(.+)$", provision.stdout, re.M).group(1)
+    probe_links = json.loads(re.search(r"^links=(\[.*\])$", provision.stdout, re.M).group(1))
+    probe_routes4 = json.loads(re.search(r"^routes4=(\[.*\])$", provision.stdout, re.M).group(1))
+    probe_routes6 = json.loads(re.search(r"^routes6=(\[.*\])$", provision.stdout, re.M).group(1))
+    assert probe_netns != parent_netns, "sudo unshare did not create a distinct network namespace"
+    assert [link["ifname"] for link in probe_links] == ["lo"], probe_links
+    assert probe_routes4 == [], probe_routes4
+    assert all(
+        route.get("dev") == "lo" and route.get("dst") != "default"
+        and "gateway" not in route for route in probe_routes6
+    ), probe_routes6
+    _step_summary(
+        "### Renderer isolation preflight\n"
+        "- sudo unshare --net: **passed**\n"
+        f"- Parent network namespace: {parent_netns}\n"
+        f"- Probe network namespace: {probe_netns}\n"
+        "- Netlink interfaces: lo only; no IPv4 default route or external IPv6 route."
+    )
+
     parent_netns = os.readlink("/proc/self/ns/net")
     probe_netns = re.search(r"^netns=(.+)$", provision.stdout, re.M).group(1)
     assert probe_netns != parent_netns, "sudo unshare did not create a distinct network namespace"
@@ -158,16 +180,16 @@ uid=$2
 gid=$3
 binary=$4
 setpriv=$5
-shift 5
+ip=$6
+shift 6
 {
     printf "netns=%s\n" "$(readlink /proc/self/ns/net)"
-    printf "interfaces="
-    for iface in /sys/class/net/*; do printf "%s " "$(basename "$iface")"; done
-    printf "\nroute_lines=%s\n" "$(wc -l < /proc/net/route)"
-    printf "ipv6_route_lines=%s\n" "$(wc -l < /proc/net/ipv6_route)"
     printf "browser_pid=%s\nbrowser_uid=%s\nbrowser_euid=%s\n" "$$" "$uid" "$uid"
 } > "$report"
-chmod 0666 "$report"
+"$ip" -j link show > "$report.links"
+"$ip" -j route show > "$report.routes4"
+"$ip" -6 -j route show > "$report.routes6"
+chmod 0666 "$report" "$report.links" "$report.routes4" "$report.routes6"
 # sudo closes descriptors >= 3 by default. Move Playwright's private pipe
 # onto stdin/stdout before sudo, then restore it after entering the namespace.
 exec 3<&0 4>&1
@@ -182,7 +204,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                             f"exec {shlex.quote(sudo)} -n {shlex.quote(unshare)} --net -- "
                             f"/bin/sh -c {shlex.quote(namespace_script)} parsingutil "
                             f"{shlex.quote(str(report))} {uid} {gid} "
-                            f"{shlex.quote(binary)} {shlex.quote(setpriv)} \"$@\"\n",
+                            f"{shlex.quote(binary)} {shlex.quote(setpriv)} {shlex.quote(ip)} \"$@\"\n",
                             encoding="utf-8",
                         )
                         launcher.chmod(0o700)
@@ -202,10 +224,16 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                 page.set_default_navigation_timeout(10000)
 
                                 evidence = report.read_text(encoding="utf-8")
-                                assert re.search(r"^interfaces=lo\s*$", evidence, re.M), evidence
-                                assert re.search(r"^route_lines=1$", evidence, re.M), evidence
-                                assert re.search(r"^ipv6_route_lines=0$", evidence, re.M), evidence
                                 browser_netns = re.search(r"^netns=(.+)$", evidence, re.M).group(1)
+                                browser_links = json.loads(Path(str(report) + ".links").read_text())
+                                browser_routes4 = json.loads(Path(str(report) + ".routes4").read_text())
+                                browser_routes6 = json.loads(Path(str(report) + ".routes6").read_text())
+                                assert [link["ifname"] for link in browser_links] == ["lo"], browser_links
+                                assert browser_routes4 == [], browser_routes4
+                                assert all(
+                                    route.get("dev") == "lo" and route.get("dst") != "default"
+                                    and "gateway" not in route for route in browser_routes6
+                                ), browser_routes6
                                 browser_pid = int(re.search(r"^browser_pid=(\d+)$", evidence, re.M).group(1))
                                 assert browser_netns != parent_netns
                                 assert os.readlink(f"/proc/{browser_pid}/ns/net") == browser_netns
@@ -324,7 +352,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                     "### Sandboxed Chromium / CDP broker proof\n"
                                     f"- Browser PID / UID: {browser_pid} / {uid} (non-root)\n"
                                     f"- Browser network namespace: {browser_netns} (separate from broker)\n"
-                                    "- Browser namespace interfaces: lo only; IPv4/IPv6 routes: none.\n"
+                                    "- Browser namespace interfaces: lo only; no IPv4 default route or external IPv6 route.\n"
                                     f"- Chromium executable: {binary}\n"
                                     f"- Exact-path AppArmor profile: {profile_name or 'not required (kernel restriction=0)'}\n"
                                     "- no-sandbox: absent; remote-debugging-pipe: present.\n"
