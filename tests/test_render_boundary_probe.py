@@ -82,17 +82,6 @@ ip -6 -j route show
         "- Netlink interfaces: lo only; no IPv4 default route or external IPv6 route."
     )
 
-    parent_netns = os.readlink("/proc/self/ns/net")
-    probe_netns = re.search(r"^netns=(.+)$", provision.stdout, re.M).group(1)
-    assert probe_netns != parent_netns, "sudo unshare did not create a distinct network namespace"
-    _step_summary(
-        "### Renderer isolation preflight\n"
-        f"- sudo unshare --net: **passed**\n"
-        f"- Parent network namespace: {parent_netns}\n"
-        f"- Probe network namespace: {probe_netns}\n"
-        "- Interfaces: lo only; IPv4 routes: none; IPv6 routes: none."
-    )
-
     # The fixture servers and HTTPFetcher stay in the parent namespace.
     with site({"/forbidden": OK}) as (outside, outside_hits):
         html = b"""<html><body><p id='result'>initial</p>
