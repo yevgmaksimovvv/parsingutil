@@ -263,6 +263,9 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                         await page.goto(direct_url, timeout=2500)
                                 assert hits["/unmediated"] == 0
                                 assert outside_hits["/forbidden"] == 0
+                                # Chromium may finish committing its local network-error
+                                # document after goto() raises; settle on a fresh page first.
+                                await page.goto("about:blank")
 
                                 session = await context.new_cdp_session(page)
                                 tasks = set()
