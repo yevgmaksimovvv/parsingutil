@@ -244,8 +244,8 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                 # rather than relying only on the launch option.
                                 await page.goto("chrome://sandbox")
                                 sandbox_text = await page.locator("body").inner_text()
-                                for feature in (
-                                    "Namespace Sandbox", "PID namespaces",
+                                assert any(\n                                    "Layer 1 Sandbox" in line and line.rstrip().endswith("Namespace")\n                                    for line in sandbox_text.splitlines()\n                                ), sandbox_text\n                                for feature in (
+                                    "PID namespaces",
                                     "Network namespaces", "Seccomp-BPF sandbox",
                                 ):
                                     assert re.search(
@@ -345,7 +345,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                     f"- Chromium executable: {binary}\n"
                                     f"- Exact-path AppArmor profile: {profile_name or 'not required (kernel restriction=0)'}\n"
                                     "- no-sandbox: absent; remote-debugging-pipe: present.\n"
-                                    "- chrome://sandbox: Namespace, PID, Network and Seccomp-BPF sandbox all report Yes.\n"
+                                    "- chrome://sandbox: Layer 1 sandbox is Namespace; PID, Network and Seccomp-BPF sandbox report Yes.\n"
                                     "- Direct browser requests to allowed and forbidden local servers: zero server hits.\n"
                                     "- CDP + HTTPFetcher: same-origin redirect and JavaScript-rendered content/link succeeded.\n"
                                     "- Cross-origin redirect: denied at request stage; forbidden server hits: zero.\n"
