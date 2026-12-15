@@ -19,6 +19,9 @@ MAX_PAUSED = 32
 MAX_EVENTS = 256
 MAX_PROTOCOL_EVENTS = 4096
 QUIET_SECONDS = 0.25
+ROOT_TARGET_TYPES = ("page", "iframe", "worker", "shared_worker", "service_worker",
+                     "background_page", "webview", "worklet", "auction_worklet")
+ROOT_FILTER = [{"type": kind} for kind in ROOT_TARGET_TYPES] + [{"exclude": True}]
 BINDING = "__parsingutilBlockedChannel"
 POLICY_SCRIPT = """
 (() => {
@@ -163,22 +166,24 @@ class ChromiumRenderer:
         self.startup_targets = set()
 
     async def start(self):
-        # The sandbox preflight may leave Chromium-internal DevTools targets.
-        # They were created before any untrusted navigation. Never resume
-        # them or associate them with the current crawl context.
-        existing = await self.pipe.send("Target.getTargets", {"filter": [{}]})
-        for info in existing["targetInfos"]:
-            url = info.get("url", "")
-            if url and not url.startswith(("chrome://", "chrome-untrusted://", "devtools://", "about:blank")):
-                raise CDPError("Unexpected pre-existing Chromium target")
-            self.startup_targets.add(info["targetId"])
+        # No untrusted page has been loaded in this fresh browser. Preflight
+        # and browser-internal targets are not part of any crawl context.
+        # Remember only the root target types we will actually auto-attach;
+        # never resume pre-existing targets or enable their request authority.
+        existing = await self.pipe.send("Target.getTargets", {"filter": ROOT_FILTER})
+        self.startup_targets.update(
+            info["targetId"] for info in existing["targetInfos"]
+            if info["type"] in ROOT_TARGET_TYPES
+        )
         self.pipe.event_handler = self._event
-        # The browser-level session covers every new top-level page. The
-        # page/iframe sessions below recursively attach their related targets.
+        # Top-level pages and network-capable related targets are paused at
+        # creation. Each attached page/frame also recursively pauses children.
         await self.pipe.send("Target.setAutoAttach", {
             "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True,
-            "filter": [{"type": "browser", "exclude": True},
-                       {"type": "tab", "exclude": True}, {}],
+            "filter": ROOT_FILTER,
+        })
+        await self.pipe.send("Target.setDiscoverTargets", {
+            "discover": True, "filter": [{}],
         })
 
     def _event(self, message):
@@ -186,8 +191,16 @@ class ChromiumRenderer:
         params = message.get("params", {})
         sid = message.get("sessionId")
         state = self.state
-        if method == "Target.attachedToTarget":
+        if method in ("Target.targetCreated", "Target.attachedToTarget"):
             info = params["targetInfo"]
+            if method == "Target.targetCreated":
+                if (state is not None and state.context is not None
+                        and not state.closing
+                        and info.get("browserContextId") == state.context
+                        and info["type"] not in (*ROOT_TARGET_TYPES, "tab", "browser")):
+                    state.note("Unsupported browser target discovered", blocked=True)
+                    state.fail("Unsupported browser target", fatal=True)
+                return
             if info["targetId"] in self.startup_targets:
                 return
             if state is None:
