@@ -160,8 +160,18 @@ class ChromiumRenderer:
         self.fetcher = fetcher
         self.state = None
         self.broken = False
+        self.startup_targets = set()
 
     async def start(self):
+        # The sandbox preflight may leave Chromium-internal DevTools targets.
+        # They were created before any untrusted navigation. Never resume
+        # them or associate them with the current crawl context.
+        existing = await self.pipe.send("Target.getTargets", {"filter": [{}]})
+        for info in existing["targetInfos"]:
+            url = info.get("url", "")
+            if url and not url.startswith(("chrome://", "chrome-untrusted://", "devtools://", "about:blank")):
+                raise CDPError("Unexpected pre-existing Chromium target")
+            self.startup_targets.add(info["targetId"])
         self.pipe.event_handler = self._event
         # The browser-level session covers every new top-level page. The
         # page/iframe sessions below recursively attach their related targets.
@@ -176,10 +186,22 @@ class ChromiumRenderer:
         params = message.get("params", {})
         sid = message.get("sessionId")
         state = self.state
-        if state is None:
-            if method == "Target.attachedToTarget":
-                # Never resume a target outside the current controlled context.
+        if method == "Target.attachedToTarget":
+            info = params["targetInfo"]
+            if info["targetId"] in self.startup_targets:
+                return
+            if state is None:
+                # A browser-internal target can be created during startup.
+                # It is never resumed; no site has been loaded at this point.
+                if (info["type"] == "other" and not info.get("browserContextId")
+                        and (not info.get("url") or info["url"].startswith(
+                            ("chrome://", "chrome-untrusted://", "devtools://")
+                        ))):
+                    self.startup_targets.add(info["targetId"])
+                    return
                 self.broken = True
+                return
+        if state is None:
             return
         if state.closing or state.abort.is_set():
             return
