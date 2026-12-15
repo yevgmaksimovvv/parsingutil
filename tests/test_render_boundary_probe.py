@@ -20,6 +20,7 @@ import pytest
 from parsingutil.adapter import HTTPFetcher, MAX_BODY_BYTES
 from parsingutil.isolation import isolated_browser
 from parsingutil.cdp import open_cdp_pipe
+from parsingutil.renderer import ChromiumRenderer, RenderFailure
 from parsingutil.urls import normalize_url_for_deep_crawl, origin
 from test_crawl_policy import site, OK, ROBOTS
 
@@ -400,6 +401,23 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                     "browserContextId": context_id,
                                 })
                             pipe.event_handler = None
+                            await pipe.send("Target.setAutoAttach", {
+                                "autoAttach": False, "waitForDebuggerOnStart": False,
+                                "flatten": True,
+                            })
+                            async with HTTPFetcher(seed, 10000, False, True) as fetcher:
+                                renderer = ChromiumRenderer(pipe, fetcher)
+                                await renderer.start()
+                                rendered = await renderer.render(seed + "start")
+                                assert rendered.url == seed + "render"
+                                assert rendered.canonical_requested_url == seed + "start"
+                                assert "Rendered by JavaScript" in rendered.html
+                                assert "Link created by JavaScript" in rendered.html
+                                assert not rendered.observations
+                                with pytest.raises(RenderFailure):
+                                    await renderer.render(seed + "escape")
+                                assert outside_hits["/forbidden"] == 0
+                                assert hits["/start"] == hits["/render"] == 2
 
                 asyncio.run(probe())
             finally:
