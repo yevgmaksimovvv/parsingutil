@@ -204,15 +204,16 @@ class ChromiumRenderer:
             if info["targetId"] in self.startup_targets:
                 return
             if state is None:
-                # A browser-internal target can be created during startup.
-                # It is never resumed; no site has been loaded at this point.
-                if (info["type"] == "other" and not info.get("browserContextId")
-                        and (not info.get("url") or info["url"].startswith(
-                            ("chrome://", "chrome-untrusted://", "devtools://")
-                        ))):
-                    self.startup_targets.add(info["targetId"])
-                    return
-                self.broken = True
+                # No crawl context exists, so this target cannot receive
+                # broker authority. Never resume it or attribute its events
+                # to a subsequent crawl.
+                self.startup_targets.add(info["targetId"])
+                return
+            if (info.get("browserContextId") != state.context
+                    and sid not in state.sessions):
+                # Root attachment may also report browser-owned targets in
+                # another context. They are outside this page's acquisition.
+                # Leave paused and never enable Fetch or resume them.
                 return
         if state is None:
             return
@@ -237,7 +238,8 @@ class ChromiumRenderer:
                 "authChallengeResponse": {"response": "CancelAuth"},
             }, session=sid))
         elif method in ("Inspector.targetCrashed", "Target.targetCrashed"):
-            state.fail("Chromium target crashed", fatal=True)
+            if sid in state.sessions or params.get("targetId") in state.target_ids:
+                state.fail("Chromium target crashed", fatal=True)
         elif method == "Target.detachedFromTarget":
             detached = params.get("sessionId")
             state.sessions.discard(detached)
@@ -294,7 +296,8 @@ class ChromiumRenderer:
             parent not in state.sessions and info.get("browserContextId") != state.context
         ):
             # Unsupported targets are never resumed. Context disposal closes them.
-            state.note("Unsupported browser target blocked", blocked=True)
+            category = kind if kind in (*ROOT_TARGET_TYPES, "other") else "unknown"
+            state.note("Unsupported browser target blocked: " + category, blocked=True)
             return
         state.sessions.add(sid)
         async def send(method, params=None):
