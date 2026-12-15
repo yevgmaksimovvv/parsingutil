@@ -62,10 +62,10 @@ class RenderFailure(CrawlError):
 
 
 class _PageState:
-    def __init__(self, url, requested):
+    def __init__(self, url, requested, budget=None):
         self.url = url
         self.requested = requested
-        self.budget = RequestBudget()
+        self.budget = budget if budget is not None else RequestBudget()
         self.context = None
         self.target = None
         self.session = None
@@ -394,10 +394,11 @@ class ChromiumRenderer:
                 state.blocked, dict(state.observations),
             )
 
-    async def render(self, url: str, *, requested_url: str | None = None):
+    async def render(self, url: str, *, requested_url: str | None = None,
+                     budget: RequestBudget | None = None):
         if self.state is not None or self.broken or self.pipe.failed.is_set():
             raise RenderFailure("Chromium renderer unavailable", fatal=True)
-        state = self.state = _PageState(url, requested_url or url)
+        state = self.state = _PageState(url, requested_url or url, budget)
         work = asyncio.create_task(self._navigate(state))
         abort = asyncio.create_task(state.abort.wait())
         disconnected = asyncio.create_task(self.pipe.failed.wait())

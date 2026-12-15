@@ -41,3 +41,86 @@ def local_site():
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+@pytest.fixture(scope="session")
+def isolated_launcher(tmp_path_factory):
+    """Provision the approved exact-path sandbox exception only in test CI."""
+    import os
+    import shlex
+    import shutil
+    import subprocess
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright
+
+    if os.environ.get("PARSINGUTIL_CHROMIUM_LAUNCHER"):
+        yield os.environ["PARSINGUTIL_CHROMIUM_LAUNCHER"]
+        return
+    if os.environ.get("PARSINGUTIL_TEST_PROVISION") != "1":
+        pytest.fail("Set PARSINGUTIL_CHROMIUM_LAUNCHER to the provisioned launcher")
+    assert os.geteuid() != 0
+    tools = {name: shutil.which(name) for name in
+             ("sudo", "unshare", "setpriv", "apparmor_parser", "install", "rm")}
+    assert all(tools.values()), "CI namespace provisioning tools missing"
+    directory = tmp_path_factory.mktemp("chromium-launcher")
+    with sync_playwright() as pw:
+        binary = os.path.realpath(pw.chromium.executable_path)
+    assert Path(binary).is_file()
+    profile_name = f"parsingutil-integration-{os.getpid()}"
+    profile_path = "/etc/apparmor.d/" + profile_name
+    installed = loaded = False
+
+    def privileged(*args):
+        subprocess.run([tools["sudo"], "-n", *args], check=True,
+                       capture_output=True, timeout=15)
+
+    try:
+        if Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read_text().strip() == "1":
+            source = directory / profile_name
+            source.write_text(
+                "abi <abi/4.0>,\ninclude <tunables/global>\n\n"
+                f"profile {profile_name} {binary} flags=(unconfined) {{\n"
+                "    userns,\n}\n",
+                encoding="utf-8",
+            )
+            privileged(tools["install"], "-o", "root", "-g", "root",
+                       "-m", "0444", str(source), profile_path)
+            installed = True
+            privileged(tools["apparmor_parser"], "-r", "-W", profile_path)
+            loaded = True
+        script = """
+uid=$1
+gid=$2
+binary=$3
+setpriv=$4
+shift 4
+exec 3<&0 4>&1
+exec 0</dev/null
+exec 1>&2
+exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
+"""
+        q = shlex.quote
+        launcher = directory / "isolated-chromium"
+        launcher.write_text(
+            "#!/bin/sh\nset -eu\nexec 0<&3 1>&4\n"
+            f"exec {q(tools['sudo'])} -n {q(tools['unshare'])} --net -- "
+            f"/bin/sh -c {q(script)} parsingutil {os.getuid()} {os.getgid()} "
+            f"{q(binary)} {q(tools['setpriv'])} \"$@\"\n",
+            encoding="utf-8",
+        )
+        launcher.chmod(0o700)
+        yield str(launcher)
+    finally:
+        try:
+            if loaded:
+                privileged(tools["apparmor_parser"], "-R", profile_path)
+        finally:
+            if installed:
+                privileged(tools["rm"], "-f", profile_path)
+
+
+@pytest.fixture(autouse=True)
+def provision_integration_browser(request, monkeypatch):
+    if request.node.get_closest_marker("integration"):
+        launcher = request.getfixturevalue("isolated_launcher")
+        monkeypatch.setenv("PARSINGUTIL_CHROMIUM_LAUNCHER", launcher)

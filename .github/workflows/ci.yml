@@ -34,10 +34,12 @@ jobs:
           parsingutil --help
       - name: Offline unit tests
         run: python -m pytest -vv -m 'not browser and not integration'
-      - name: Local HTTP integration
-        run: python -m pytest -vv -m integration
       - name: Install browser
         run: python -m playwright install --with-deps chromium
+      - name: Local HTTP and product renderer integration
+        env:
+          PARSINGUTIL_TEST_PROVISION: '1'
+        run: python -m pytest -vv -m integration
       - name: Chromium redirect boundary regression
         run: python -m pytest -vv -m browser
       - name: Build package and inspect distributions
