@@ -47,7 +47,7 @@ def test_links():
         {"href": "https://external.test/"}, {"href": "/manual.PDF"}, {"href": None}
     ]})
     assert extract_links(result, "https://example.test/", "example.test") == [
-        "/guide", "https://example.test/other"]
+        "https://example.test/guide", "https://example.test/other"]
     assert has_file_extension("https://example.test/manual.PDF?x=1", {"pdf"})
     assert not has_file_extension("https://example.test/guide", {"pdf"})
 
@@ -71,9 +71,9 @@ def test_registry_round_trip(crawler):
     assert json.loads(Path(crawler.registry_path).read_text(encoding="utf-8")) == {url: record}
 
 
-@pytest.mark.browser
-def test_local_browser_crawl(local_site, tmp_path):
-    instance = SiteCrawler(local_site, "fixture", 2, str(tmp_path), "raw-md", 30000, False)
+@pytest.mark.integration
+def test_local_http_crawl(local_site, tmp_path):
+    instance = SiteCrawler(local_site, "fixture", 2, str(tmp_path), "raw-md", 30000, False, allow_local=True)
     try:
         asyncio.run(instance.crawl())
         assert instance.stats["success"] == 2
