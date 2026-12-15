@@ -19,6 +19,7 @@ import pytest
 
 from parsingutil.adapter import HTTPFetcher, MAX_BODY_BYTES
 from parsingutil.isolation import isolated_browser
+from parsingutil.cdp import open_cdp_pipe
 from parsingutil.urls import normalize_url_for_deep_crawl, origin
 from test_crawl_policy import site, OK, ROBOTS
 
@@ -358,6 +359,47 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                             finally:
                                 await context.close()
 
+
+                        # The public Playwright CDPSession cannot address arbitrary
+                        # flattened session IDs. Exercise the private raw pipe on
+                        # the same pinned binary and isolation boundary instead.
+                        async with open_cdp_pipe(binary, launcher=str(launcher)) as pipe:
+                            events = asyncio.Queue(maxsize=32)
+
+                            def on_event(message):
+                                if message.get("method") == "Target.attachedToTarget":
+                                    events.put_nowait(message)
+
+                            pipe.event_handler = on_event
+                            await pipe.send("Target.setAutoAttach", {
+                                "autoAttach": True, "waitForDebuggerOnStart": True,
+                                "flatten": True,
+                                "filter": [{"type": "page"}, {"exclude": True}],
+                            })
+                            context_id = (await pipe.send("Target.createBrowserContext", {
+                                "disposeOnDetach": True,
+                            }))["browserContextId"]
+                            try:
+                                target_id = (await pipe.send("Target.createTarget", {
+                                    "url": "about:blank", "browserContextId": context_id,
+                                }))["targetId"]
+                                async with asyncio.timeout(10):
+                                    while True:
+                                        attached = (await events.get())["params"]
+                                        if attached["targetInfo"]["targetId"] == target_id:
+                                            break
+                                assert attached["waitingForDebugger"]
+                                sid = attached["sessionId"]
+                                await pipe.send("Fetch.enable", {
+                                    "patterns": [{"urlPattern": "*", "requestStage": "Request"}],
+                                }, session=sid)
+                                await pipe.send("Runtime.runIfWaitingForDebugger", session=sid)
+                                assert await pipe.evaluate(sid, "6 * 7") == 42
+                            finally:
+                                await pipe.send("Target.disposeBrowserContext", {
+                                    "browserContextId": context_id,
+                                })
+                            pipe.event_handler = None
 
                 asyncio.run(probe())
             finally:

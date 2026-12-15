@@ -73,6 +73,15 @@ def verify_process(pid: int, executable: str) -> None:
         raise IsolationError("Cannot verify Chromium process isolation through /proc") from None
 
 
+def verify_sandbox_report(report: str) -> None:
+    if not any("Layer 1 Sandbox" in line and line.rstrip().endswith("Namespace")
+               for line in report.splitlines()):
+        raise IsolationError("Chromium namespace sandbox is inactive")
+    for feature in ("PID namespaces", "Network namespaces", "Seccomp-BPF sandbox"):
+        if not re.search(re.escape(feature) + r"\s+Yes\b", report, re.I):
+            raise IsolationError("Chromium required sandbox layers are inactive")
+
+
 async def verify_browser(browser: Browser, executable: str) -> None:
     session = await browser.new_browser_cdp_session()
     try:
@@ -91,12 +100,7 @@ async def verify_browser(browser: Browser, executable: str) -> None:
         page = await context.new_page()
         await page.goto("chrome://sandbox", timeout=STARTUP_TIMEOUT_MS)
         report = await page.locator("body").inner_text(timeout=STARTUP_TIMEOUT_MS)
-        if not any("Layer 1 Sandbox" in line and line.rstrip().endswith("Namespace")
-                   for line in report.splitlines()):
-            raise IsolationError("Chromium namespace sandbox is inactive")
-        for feature in ("PID namespaces", "Network namespaces", "Seccomp-BPF sandbox"):
-            if not re.search(re.escape(feature) + r"\s+Yes\b", report, re.I):
-                raise IsolationError("Chromium required sandbox layers are inactive")
+        verify_sandbox_report(report)
     finally:
         await context.close()
 
