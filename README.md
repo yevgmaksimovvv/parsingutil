@@ -25,7 +25,7 @@ CI targets Ubuntu 24.04; other operating systems are not verified. The legacy
 Live acquisition requires a non-root Linux process and an
 explicitly provisioned executable specified by the absolute path in
 `PARSINGUTIL_CHROMIUM_LAUNCHER`. The trusted launcher must exec the pinned
-full Chromium binary with its inherited Playwright debugging pipe, in a
+full Chromium binary with its inherited CDP pipe (file descriptors 3 and 4), in a
 separate network namespace containing only loopback and no external routes.
 Install the pinned browser with `python -m playwright install chromium`.
 The application does not provision privileged namespaces or change security
@@ -89,12 +89,14 @@ Exit status 2 means invalid CLI arguments; 1 means a failed page/policy or
 no persisted pages; 0 means at least one successful persistence and no errors.
 The page limit counts considered URLs, including robots skips, not HTTP
 requests. Attempted counts page fetches started; persisted includes unchanged
-pages; robots skips, duplicate final URLs, pending links and queue-limit skips
+pages; robots skips, duplicate discoveries, pending links and queue-limit skips
 are reported separately, alongside complete and degraded renders, policy
 blocks and run failures. A configured page/queue limit is not a failure.
 Fresh browser contexts have no persistent credentials; cookies, service
 workers, WebSocket, WebRTC, worker targets, downloads and unsupported channels
-are blocked or unavailable. The broker does not forward browser credentials.
+are blocked or unavailable. The broker forwards a bounded set of content-negotiation and same-origin
+request headers, never browser credentials or arbitrary headers. Range
+requests and partial responses are unsupported.
 A completed DOM is sampled after load and a bounded quiet interval. Arbitrarily
 late asynchronous content is not guaranteed. Degraded renders are explicitly
 counted and are not persisted while the legacy metadata envelope cannot label

@@ -18,11 +18,22 @@ from pathlib import Path
 import pytest
 
 from parsingutil.adapter import HTTPFetcher, MAX_BODY_BYTES
-from parsingutil.isolation import isolated_browser
+from contextlib import asynccontextmanager
 from parsingutil.cdp import open_cdp_pipe
 from parsingutil.renderer import ChromiumRenderer, RenderFailure
 from parsingutil.urls import normalize_url_for_deep_crawl, origin
 from test_crawl_policy import site, OK, ROBOTS
+
+
+@asynccontextmanager
+async def _playwright_probe(playwright, launcher):
+    browser = await playwright.chromium.launch(
+        executable_path=launcher, headless=True, chromium_sandbox=True, timeout=20000,
+    )
+    try:
+        yield browser
+    finally:
+        await browser.close()
 
 
 def _command(args, *, timeout=10):
@@ -201,7 +212,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                         )
                         launcher.chmod(0o700)
 
-                        async with isolated_browser(pw, launcher=str(launcher)) as browser:
+                        async with _playwright_probe(pw, str(launcher)) as browser:
                             context = await browser.new_context(
                                 service_workers="block", accept_downloads=False
                             )
@@ -365,6 +376,28 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                         # flattened session IDs. Exercise the private raw pipe on
                         # the same pinned binary and isolation boundary instead.
                         async with open_cdp_pipe(binary, launcher=str(launcher)) as pipe:
+                            # Prove the actual production transport cannot send
+                            # direct requests even before Fetch interception.
+                            direct_context = (await pipe.send("Target.createBrowserContext", {
+                                "disposeOnDetach": True,
+                            }))["browserContextId"]
+                            try:
+                                for direct_url in (seed + "unmediated", outside + "forbidden"):
+                                    direct_target = (await pipe.send("Target.createTarget", {
+                                        "url": "about:blank", "browserContextId": direct_context,
+                                    }))["targetId"]
+                                    direct_sid = (await pipe.send("Target.attachToTarget", {
+                                        "targetId": direct_target, "flatten": True,
+                                    }))["sessionId"]
+                                    outcome = await pipe.send("Page.navigate", {
+                                        "url": direct_url,
+                                    }, session=direct_sid)
+                                    assert outcome.get("errorText")
+                            finally:
+                                await pipe.send("Target.disposeBrowserContext", {
+                                    "browserContextId": direct_context,
+                                })
+                            assert hits["/unmediated"] == outside_hits["/forbidden"] == 0
                             events = asyncio.Queue(maxsize=32)
 
                             def on_event(message):

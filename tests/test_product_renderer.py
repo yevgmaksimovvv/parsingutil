@@ -276,3 +276,65 @@ def test_product_cancellation_reaps_browser_and_preserves_artifact(tmp_path, mon
         assert not observed[0].pipe.pending
         assert path.read_bytes() == previous
         assert Path(first.registry_path).read_bytes() == registry
+
+
+def test_product_url_path_query_and_escape_identity(tmp_path):
+    targets = ["/a//b?x=1&x=2", "/a/b?x=2&x=1", "/a%2Fb", "/a%2fb", "/Case/", "/Case"]
+    html = ("<html><body><main>Identity fixture</main>" +
+            "".join(f'<a href="{target}">link</a>' for target in targets) +
+            '<a href="/Case#fragment">duplicate</a></body></html>').encode()
+    responses = {"/robots.txt": ROBOTS, "/": (200, {"Content-Type": "text/html"}, html)}
+    responses.update({target: OK for target in targets})
+    with site(responses) as (seed, hits):
+        crawler, status = run_crawl(seed, tmp_path, max_pages=len(targets) + 1)
+        assert status == 0, dict(crawler.stats["errors"])
+        assert set(crawler.registry) == {seed, *(seed.rstrip("/") + target for target in targets)}
+        assert all(hits[target] == 1 for target in targets)
+
+
+def test_product_rejects_browser_starting_url_rewrite(tmp_path):
+    with site({"/robots.txt": ROBOTS, "/b": OK, "/a/%2e%2e/b": OK}) as (seed, hits):
+        crawler, status = run_crawl(seed + "a/%2e%2e/b", tmp_path, max_pages=1)
+        assert status == 1
+        assert hits["/b"] == hits["/a/%2e%2e/b"] == 0
+        assert crawler.stats["persisted"] == 0
+
+
+def test_product_scheme_change_redirect_blocked(tmp_path):
+    responses = {"/robots.txt": ROBOTS, "/forbidden": OK}
+    with site(responses) as (seed, hits):
+        responses["/"] = (302, {"Location": seed.replace("http:", "https:") + "forbidden"}, b"")
+        crawler, status = run_crawl(seed, tmp_path, max_pages=1)
+        assert status == 1
+        assert hits["/"] == 1 and hits["/forbidden"] == 0
+        assert crawler.stats["persisted"] == 0
+
+
+def test_renderer_crash_closes_pipe_and_context(monkeypatch):
+    import os
+    import signal
+    from parsingutil.adapter import HTTPFetcher
+    from parsingutil.renderer import open_renderer, RenderFailure
+
+    with site({"/": OK}) as (seed, hits):
+        async def run():
+            async with HTTPFetcher(seed, 10000, True, True) as fetcher:
+                entered = asyncio.Event()
+                async def block(*args, **kwargs):
+                    entered.set()
+                    await asyncio.Event().wait()
+
+                monkeypatch.setattr(HTTPFetcher, "broker_request", block)
+                async with open_renderer(fetcher) as renderer:
+                    task = asyncio.create_task(renderer.render(seed))
+                    await asyncio.wait_for(entered.wait(), 10)
+                    os.kill(renderer.pipe.browser_pid, signal.SIGKILL)
+                    with pytest.raises(RenderFailure) as error:
+                        await asyncio.wait_for(task, 15)
+                    assert error.value.fatal
+                assert renderer.pipe.process.returncode is not None
+                assert renderer.pipe.reader.done()
+                assert not renderer.pipe.pending
+                assert renderer.state is None
+        asyncio.run(run())
+        assert hits["/"] == 0

@@ -354,7 +354,9 @@ class ChromiumRenderer:
                     state.document = None
             if url in seen or len(seen) > MAX_REDIRECTS:
                 raise CrawlError("Redirect loop or limit")
-            response = await self.fetcher.broker_request(url, method, state.budget)
+            response = await self.fetcher.broker_request(
+                url, method, state.budget, request_headers=request.get("headers"),
+            )
             if response.headers.get('content-disposition', '').split(';', 1)[0].strip().lower() == 'attachment':
                 raise CrawlError('Download blocked')
             if response.status in REDIRECTS:

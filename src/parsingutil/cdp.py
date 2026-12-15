@@ -41,6 +41,8 @@ class CDPError(CrawlError):
 class CDPPipe:
     def __init__(self, process):
         self.process = process
+        self.browser_pid = None
+        self.browser_group = None
         self.pending = {}
         self.sequence = 0
         self.event_handler = None
@@ -111,6 +113,13 @@ class CDPPipe:
             raise CDPError("Chromium evaluation failed")
         return response.get("result", {}).get("value")
 
+    def _kill_groups(self):
+        for group in {self.process.pid, self.browser_group} - {None, os.getpgrp()}:
+            # A test-only privileged launcher may have a root monitor in its
+            # own group; the attested browser's unprivileged group is separate.
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(group, signal.SIGKILL)
+
     async def close(self):
         self.event_handler = None
         try:
@@ -123,15 +132,13 @@ class CDPPipe:
                 async with asyncio.timeout(5):
                     await self.process.wait()
             except TimeoutError:
-                with suppress(ProcessLookupError):
-                    os.killpg(self.process.pid, signal.SIGKILL)
+                self._kill_groups()
                 async with asyncio.timeout(5):
                     await self.process.wait()
         finally:
             # Even if the browser leader exited or cleanup was cancelled, no
             # descendant may outlive this dedicated process group.
-            with suppress(ProcessLookupError):
-                os.killpg(self.process.pid, signal.SIGKILL)
+            self._kill_groups()
             try:
                 async with asyncio.timeout(5):
                     await self.process.wait()
@@ -146,6 +153,11 @@ async def _verify(pipe: CDPPipe, executable: str):
     if len(pids) != 1 or not isinstance(pids[0], int) or pids[0] <= 0:
         raise IsolationError("Cannot identify the Chromium browser process")
     verify_process(pids[0], executable)
+    pipe.browser_pid = pids[0]
+    group = os.getpgid(pipe.browser_pid)
+    if group == os.getpgrp() or os.getsid(pipe.browser_pid) == os.getsid(0):
+        raise IsolationError("Chromium does not have a dedicated process session")
+    pipe.browser_group = group
     context = (await pipe.send("Target.createBrowserContext", {
         "disposeOnDetach": True,
     }))["browserContextId"]

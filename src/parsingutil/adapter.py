@@ -1,7 +1,6 @@
 """Guarded HTTP acquisition and Crawl4AI extraction without browser networking."""
 
 import asyncio
-import codecs
 import socket
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -9,7 +8,6 @@ from email.utils import parsedate_to_datetime
 
 import aiohttp
 from yarl import URL
-from bs4 import UnicodeDammit
 from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
 from crawl4ai import DefaultMarkdownGenerator, PruningContentFilter
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
@@ -59,11 +57,6 @@ class RequestBudget:
         if self.requests >= self.max_requests:
             raise BudgetExceeded("Request budget exceeded")
         self.requests += 1
-
-    def charge(self, size: int) -> None:
-        self.received += size
-        if self.received > self.max_bytes:
-            raise BudgetExceeded("Response byte budget exceeded")
 
 
 @dataclass
@@ -150,6 +143,7 @@ class HTTPFetcher:
     async def _request(
         self, url: str, limit: int, *, method: str = "GET",
         budget: RequestBudget | None = None, include_error_body: bool = False,
+        request_headers: dict[str, str] | None = None,
     ) -> HTTPResponse:
         if method not in ("GET", "HEAD"):
             raise CrawlError("HTTP method blocked")
@@ -176,7 +170,8 @@ class HTTPFetcher:
                 item.reserve()
             self.last_request[key] = clock.time()
             try:
-                async with self.session.request(method, transport, allow_redirects=False) as response:
+                async with self.session.request(method, transport, allow_redirects=False,
+                                                headers=request_headers) as response:
                     items = tuple((k.lower(), v) for k, v in response.headers.items())
                     headers = dict(items)
                     status = response.status
@@ -222,8 +217,34 @@ class HTTPFetcher:
                 raise CrawlError("Network error") from None
         raise AssertionError("unreachable")
 
+    def _browser_headers(self, headers: dict | None) -> dict[str, str]:
+        allowed = {"accept", "accept-language", "content-type", "origin",
+                   "referer", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+                   "sec-fetch-user"}
+        selected = {}
+        for name, value in (headers or {}).items():
+            key = name.lower()
+            if key == "range":
+                raise CrawlError("Range request blocked")
+            if key not in allowed:
+                continue
+            if (not isinstance(value, str) or len(value) > 8192
+                    or any(ord(char) < 32 or ord(char) > 126 for char in value)):
+                raise CrawlError("Browser header blocked")
+            if key == "origin" and value not in (self.base_origin, "null"):
+                raise CrawlError("Browser origin header blocked")
+            if key == "referer":
+                try:
+                    if origin(validate_seed(value, self.allow_local)) != self.base_origin:
+                        continue
+                except (ValueError, UnicodeError):
+                    continue
+            selected[key] = value
+        return selected
+
     async def broker_request(
         self, browser_url: str, method: str, budget: RequestBudget,
+        *, request_headers: dict | None = None,
     ) -> HTTPResponse:
         """Authorize one paused browser request, never follow redirects here."""
         if method not in ("GET", "HEAD"):
@@ -234,10 +255,12 @@ class HTTPFetcher:
                 raise ValueError("URL mismatch")
         except (ValueError, UnicodeError):
             raise CrawlError("Browser URL or origin blocked") from None
+        headers = self._browser_headers(request_headers)
         async with self._broker_lock:
             await self.check_robots(url, budget=budget)
             return await self._request(
                 url, MAX_BODY_BYTES, method=method, budget=budget, include_error_body=True,
+                request_headers=headers,
             )
 
     async def broker_redirect(self, current: str, response: HTTPResponse) -> str:
@@ -303,50 +326,6 @@ class HTTPFetcher:
             raise CrawlError("Robots unavailable (fail closed)")
         if not rules.allows(url):
             raise RobotsDenied("Robots disallow")
-
-    async def fetch(self, url: str) -> FetchedPage:
-        current = url
-        seen = set()
-        try:
-            async with asyncio.timeout(self.timeout):
-                for step in range(MAX_REDIRECTS + 1):
-                    if origin(current) != self.base_origin:
-                        raise CrawlError("Redirect outside seed origin")
-                    if current in seen:
-                        raise CrawlError("Redirect loop or limit")
-                    seen.add(current)
-                    try:
-                        await self.check_robots(current)
-                    except RobotsDenied:
-                        raise CrawlError("Redirect destination disallowed") from None
-                    response = await self._request(current, MAX_BODY_BYTES)
-                    if response.status in REDIRECTS:
-                        if step == MAX_REDIRECTS:
-                            raise CrawlError("Redirect limit")
-                        current = self._redirect(current, response)
-                        await self._redirect_wait(response)
-                        continue
-                    if not 200 <= response.status < 300:
-                        raise CrawlError(f"HTTP {response.status}")
-                    media = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                    if media not in ("text/html", "application/xhtml+xml"):
-                        raise CrawlError("Non-HTML response")
-                    encoding = response.charset
-                    if encoding:
-                        try:
-                            codecs.lookup(encoding)
-                        except LookupError:
-                            encoding = None
-                    html = UnicodeDammit(
-                        response.body, known_definite_encodings=[encoding] if encoding else [],
-                        is_html=True,
-                    ).unicode_markup
-                    if not html:
-                        raise CrawlError("Empty response")
-                    return FetchedPage(current, response.status, response.headers, html)
-        except TimeoutError:
-            raise CrawlError("Page timeout") from None
-        raise CrawlError("Redirect limit")
 
 
 def create_extraction_config() -> CrawlerRunConfig:

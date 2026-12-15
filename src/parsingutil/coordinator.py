@@ -209,6 +209,8 @@ class SiteCrawler:
         finally:
             self.stats["end_time"] = time.monotonic()
             self.stats["queue_remaining"] = len(self.queue)
+            for reason, count in sorted(self.stats["render_observations"].items()):
+                self.logger.info("Render observation: %s (%d)", reason, count)
             print(
                 "Considered: {considered}; attempted: {attempted}; persisted: {persisted}; "
                 "failed: {failed}; robots skipped: {skipped_by_robots}; duplicates: {skipped_duplicate}; "

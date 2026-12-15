@@ -82,3 +82,27 @@ def test_broker_preserves_non_success_resource_response():
                 assert response.body == b"not found"
         asyncio.run(run())
         assert hits["/"] == 1
+
+
+def test_broker_forwards_content_negotiation_but_not_credentials():
+    received = {}
+
+    def respond(headers):
+        received.update({key.lower(): value for key, value in headers.items()})
+        return (200, {"Content-Type": "application/json"}, b'{"ok":true}')
+
+    with site({"/": respond}) as (seed, hits):
+        async def run():
+            async with HTTPFetcher(seed, 10000, True, True) as broker:
+                response = await broker.broker_request(seed, "GET", RequestBudget(),
+                    request_headers={"Accept": "application/json", "Authorization": "secret",
+                                     "Cookie": "secret", "Host": "invalid.example",
+                                     "User-Agent": "arbitrary", "Accept-Encoding": "gzip"})
+                assert response.body == b'{"ok":true}'
+        asyncio.run(run())
+        assert hits["/"] == 1
+        assert received["accept"] == "application/json"
+        assert received["user-agent"] == "parsingutil"
+        assert received["accept-encoding"] == "identity"
+        assert "authorization" not in received and "cookie" not in received
+        assert received["host"] != "invalid.example"

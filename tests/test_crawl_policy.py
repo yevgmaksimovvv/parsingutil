@@ -34,7 +34,8 @@ def site(responses, *, tls_context=None):
 
         def reply(self, send_body):
             hits[self.path] += 1
-            status, headers, body = responses.get(self.path, (404, {}, b""))
+            entry = responses.get(self.path, (404, {}, b""))
+            status, headers, body = entry(self.headers) if callable(entry) else entry
             self.send_response(status)
             for name, value in headers.items():
                 self.send_header(name, value)
