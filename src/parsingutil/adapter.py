@@ -26,6 +26,10 @@ MAX_ROBOTS_BYTES = 512 * 1024
 MIN_REQUEST_INTERVAL = 1.0
 MAX_RETRY_AFTER = 30.0
 REDIRECTS = {301, 302, 303, 307, 308}
+MAX_PAGE_REQUESTS = 128
+MAX_PAGE_BYTES = 64 * 1024 * 1024
+MAX_RUN_REQUESTS = 20000
+MAX_RUN_BYTES = 512 * 1024 * 1024
 
 
 class CrawlError(Exception):
@@ -36,12 +40,39 @@ class RobotsDenied(CrawlError):
     """The policy disallows navigation."""
 
 
+class BudgetExceeded(CrawlError):
+    """The page or run network budget is exhausted."""
+
+
+@dataclass
+class RequestBudget:
+    max_requests: int = MAX_PAGE_REQUESTS
+    max_bytes: int = MAX_PAGE_BYTES
+    requests: int = 0
+    received: int = 0
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.max_bytes - self.received)
+
+    def reserve(self) -> None:
+        if self.requests >= self.max_requests:
+            raise BudgetExceeded("Request budget exceeded")
+        self.requests += 1
+
+    def charge(self, size: int) -> None:
+        self.received += size
+        if self.received > self.max_bytes:
+            raise BudgetExceeded("Response byte budget exceeded")
+
+
 @dataclass
 class HTTPResponse:
     status: int
     headers: dict
     body: bytes
     charset: str | None
+    header_items: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -80,6 +111,8 @@ class HTTPFetcher:
         self.last_request = {}
         self.next_allowed = {}
         self.blocked_origins = set()
+        self.run_budget = RequestBudget(MAX_RUN_REQUESTS, MAX_RUN_BYTES)
+        self._broker_lock = asyncio.Lock()
 
     def _socket(self, info):
         family, kind, proto, _, sockaddr = info
@@ -105,18 +138,31 @@ class HTTPFetcher:
                 "Pragma": "no-cache",
             },
         )
+        # aiohttp 3.14.5 retries disconnected idempotent requests internally.
+        # Disable that pinned implementation detail so every retry is reserved
+        # and paced by this broker rather than hidden inside ClientSession.
+        self.session._retry_connection = False
         return self
 
     async def __aexit__(self, *exc):
         await self.session.close()
 
-    async def _request(self, url: str, limit: int) -> HTTPResponse:
+    async def _request(
+        self, url: str, limit: int, *, method: str = "GET",
+        budget: RequestBudget | None = None, include_error_body: bool = False,
+    ) -> HTTPResponse:
+        if method not in ("GET", "HEAD"):
+            raise CrawlError("HTTP method blocked")
         try:
             url = validate_seed(url, self.allow_local)
+            transport = URL(url, encoded=True)
+            if str(transport) != url or origin(url) != self.base_origin:
+                raise ValueError("URL mismatch")
         except (ValueError, UnicodeError):
             raise CrawlError("Destination blocked") from None
         clock = asyncio.get_running_loop()
         key = origin(url)
+        budgets = (self.run_budget,) if budget is None else (self.run_budget, budget)
         # One explicit retry for transient server errors. No auto-redirects.
         for attempt in range(2):
             if key in self.blocked_origins:
@@ -124,39 +170,83 @@ class HTTPFetcher:
             due = max(self.last_request.get(key, float("-inf")) + MIN_REQUEST_INTERVAL,
                       self.next_allowed.get(key, float("-inf")))
             await asyncio.sleep(max(0, due - clock.time()))
+            for item in budgets:
+                item.reserve()
             self.last_request[key] = clock.time()
             try:
-                async with self.session.get(URL(url, encoded=True), allow_redirects=False) as response:
-                    headers = {k.lower(): v for k, v in response.headers.items()}
+                async with self.session.request(method, transport, allow_redirects=False) as response:
+                    items = tuple((k.lower(), v) for k, v in response.headers.items())
+                    headers = dict(items)
                     status = response.status
-                    if 200 <= status < 300:
-                        if status == 206:
-                            raise CrawlError("Unexpected partial response")
-                        if headers.get("content-encoding", "identity").lower() != "identity":
-                            raise CrawlError("Unsupported content encoding")
-                        if response.content_length is not None and response.content_length > limit:
-                            raise CrawlError("Response too large")
-                        chunks = bytearray()
-                        async for chunk in response.content.iter_chunked(65536):
-                            chunks.extend(chunk)
-                            if len(chunks) > limit:
-                                raise CrawlError("Response too large")
-                        return HTTPResponse(status, headers, bytes(chunks), response.charset)
+                    if status == 429 or 500 <= status < 600:
+                        delay = _retry_delay(headers.get("retry-after"))
+                        if delay is not None:
+                            if delay > MAX_RETRY_AFTER:
+                                self.blocked_origins.add(key)
+                            else:
+                                self.next_allowed[key] = clock.time() + delay
+                                if attempt == 0:
+                                    continue
+                    if status == 206:
+                        raise CrawlError("Unexpected partial response")
+                    read_body = (
+                        method == "GET" and status not in REDIRECTS
+                        and status not in (204, 205, 304)
+                        and (200 <= status < 300 or include_error_body)
+                    )
+                    if not read_body:
+                        return HTTPResponse(status, headers, b"", response.charset, items)
+                    if headers.get("content-encoding", "identity").lower() != "identity":
+                        raise CrawlError("Unsupported content encoding")
+                    allowed = min(limit, *(item.remaining for item in budgets))
+                    if response.content_length is not None and response.content_length > allowed:
+                        raise BudgetExceeded("Response too large")
+                    chunks = bytearray()
+                    while True:
+                        # Read at most one byte beyond the limit to detect an
+                        # oversized chunked response; charge failed reads too.
+                        chunk = await response.content.read(min(65536, allowed - len(chunks) + 1))
+                        if not chunk:
+                            break
+                        chunks.extend(chunk)
+                        for item in budgets:
+                            item.charge(len(chunk))
+                        if len(chunks) > allowed:
+                            raise BudgetExceeded("Response too large")
+                    return HTTPResponse(status, headers, bytes(chunks), response.charset, items)
             except (aiohttp.ClientError, OSError):
                 raise CrawlError("Network error") from None
-            if status == 429 or 500 <= status < 600:
-                delay = _retry_delay(headers.get("retry-after"))
-                if delay is not None:
-                    if delay > MAX_RETRY_AFTER:
-                        self.blocked_origins.add(key)
-                    else:
-                        self.next_allowed[key] = clock.time() + delay
-                        if attempt == 0:
-                            continue
-            return HTTPResponse(status, headers, b"", None)
         raise AssertionError("unreachable")
 
+    async def broker_request(
+        self, browser_url: str, method: str, budget: RequestBudget,
+    ) -> HTTPResponse:
+        """Authorize one paused browser request, never follow redirects here."""
+        if method not in ("GET", "HEAD"):
+            raise CrawlError("HTTP method blocked")
+        try:
+            url = validate_seed(browser_url, self.allow_local)
+            if url != browser_url or origin(url) != self.base_origin:
+                raise ValueError("URL mismatch")
+        except (ValueError, UnicodeError):
+            raise CrawlError("Browser URL or origin blocked") from None
+        async with self._broker_lock:
+            await self.check_robots(url, budget=budget)
+            return await self._request(
+                url, MAX_BODY_BYTES, method=method, budget=budget, include_error_body=True,
+            )
+
+    async def broker_redirect(self, current: str, response: HTTPResponse) -> str:
+        """Validate redirect identity before delivering Location to Chromium."""
+        target = self._redirect(current, response)
+        if origin(target) != self.base_origin:
+            raise CrawlError("Redirect outside seed origin")
+        await self._redirect_wait(response)
+        return target
+
     def _redirect(self, current: str, response: HTTPResponse) -> str:
+        if sum(name == 'location' for name, _ in response.header_items) > 1:
+            raise CrawlError('Ambiguous redirect')
         try:
             return validate_seed(
                 normalize_url_for_deep_crawl(response.headers["location"], current),
@@ -172,7 +262,9 @@ class HTTPFetcher:
                 raise CrawlError("Redirect deferred by Retry-After")
             await asyncio.sleep(delay)
 
-    async def check_robots(self, url: str) -> None:
+    async def check_robots(self, url: str, *, budget: RequestBudget | None = None) -> None:
+        if origin(url) != self.base_origin:
+            raise CrawlError('Robots origin blocked')
         if self.ignore_robots:
             return
         key = origin(url)
@@ -181,7 +273,7 @@ class HTTPFetcher:
             try:
                 async with asyncio.timeout(self.timeout):
                     for step in range(MAX_REDIRECTS + 1):
-                        response = await self._request(current, MAX_ROBOTS_BYTES)
+                        response = await self._request(current, MAX_ROBOTS_BYTES, budget=budget)
                         if response.status not in REDIRECTS:
                             break
                         if step == MAX_REDIRECTS:
@@ -198,6 +290,8 @@ class HTTPFetcher:
                     self.robots[key] = RobotsRules("")
                 else:
                     self.robots[key] = None
+            except BudgetExceeded:
+                raise
             except (CrawlError, TimeoutError):
                 self.robots[key] = None
         rules = self.robots[key]

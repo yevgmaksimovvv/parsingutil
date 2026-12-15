@@ -24,6 +24,12 @@ def site(responses):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            self.reply(send_body=True)
+
+        def do_HEAD(self):
+            self.reply(send_body=False)
+
+        def reply(self, send_body):
             hits[self.path] += 1
             status, headers, body = responses.get(self.path, (404, {}, b""))
             self.send_response(status)
@@ -32,7 +38,8 @@ def site(responses):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             try:
-                self.wfile.write(body)
+                if send_body:
+                    self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
