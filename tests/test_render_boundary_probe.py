@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from parsingutil.adapter import HTTPFetcher, MAX_BODY_BYTES
+from parsingutil.isolation import isolated_browser
 from parsingutil.urls import normalize_url_for_deep_crawl, origin
 from test_crawl_policy import site, OK, ROBOTS
 
@@ -198,13 +199,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                         )
                         launcher.chmod(0o700)
 
-                        browser = await pw.chromium.launch(
-                            executable_path=str(launcher),
-                            headless=True,
-                            chromium_sandbox=True,
-                            timeout=20000,
-                        )
-                        try:
+                        async with isolated_browser(pw, launcher=str(launcher)) as browser:
                             context = await browser.new_context(
                                 service_workers="block", accept_downloads=False
                             )
@@ -362,8 +357,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                 )
                             finally:
                                 await context.close()
-                        finally:
-                            await browser.close()
+
 
                 asyncio.run(probe())
             finally:

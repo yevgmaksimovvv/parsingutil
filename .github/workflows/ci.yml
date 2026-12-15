@@ -29,7 +29,7 @@ jobs:
       - name: Compile and check CLI
         run: |
           python -m compileall -q src crawler.py
-          python -c "import parsingutil.cli, parsingutil.coordinator, parsingutil.urls, parsingutil.adapter, parsingutil.extraction, parsingutil.persistence"
+          python -c "import parsingutil.cli, parsingutil.coordinator, parsingutil.urls, parsingutil.adapter, parsingutil.isolation, parsingutil.extraction, parsingutil.persistence"
           python crawler.py --help
           parsingutil --help
       - name: Offline unit tests
@@ -48,7 +48,7 @@ jobs:
           import zipfile
           from pathlib import Path
           wheel, = Path("dist").glob("*.whl")
-          expected = {"__init__.py", "cli.py", "coordinator.py", "urls.py", "adapter.py", "extraction.py", "persistence.py"}
+          expected = {"__init__.py", "cli.py", "coordinator.py", "urls.py", "adapter.py", "extraction.py", "persistence.py", "isolation.py"}
           with zipfile.ZipFile(wheel) as archive:
               names = archive.namelist()
               assert {n.removeprefix("parsingutil/") for n in names if n.startswith("parsingutil/")} == expected, names

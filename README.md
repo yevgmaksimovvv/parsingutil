@@ -20,6 +20,19 @@ CI targets Ubuntu 24.04; other operating systems are not verified. The legacy
 `python crawler.py` command works after package installation, as does
 `pip install -r requirements.txt`.
 
+## Renderer isolation (development)
+
+The isolation startup component requires a non-root Linux process and an
+explicitly provisioned executable specified by the absolute path in
+`PARSINGUTIL_CHROMIUM_LAUNCHER`. The trusted launcher must exec the pinned
+full Chromium binary with its inherited Playwright debugging pipe, in a
+separate network namespace containing only loopback and no external routes.
+Install the pinned browser with `python -m playwright install chromium`.
+The application does not provision privileged namespaces or change security
+policies. Startup checks the actual browser PID, executable, UID, capabilities,
+namespace and Chromium sandbox report. This component is not yet connected
+to the crawl coordinator; the current CLI acquisition behavior is unchanged.
+
 ## Usage
 
 ```sh
