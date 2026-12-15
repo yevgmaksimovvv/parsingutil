@@ -1,9 +1,13 @@
 """Fail-closed Chromium startup for an explicitly provisioned Linux launcher."""
 
+import asyncio
 import os
 import re
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
+
+from playwright.async_api import Browser, Playwright
 
 from .adapter import CrawlError
 
@@ -76,3 +80,59 @@ def verify_sandbox_report(report: str) -> None:
     for feature in ("PID namespaces", "Network namespaces", "Seccomp-BPF sandbox"):
         if not re.search(re.escape(feature) + r"\s+Yes\b", report, re.I):
             raise IsolationError("Chromium required sandbox layers are inactive")
+
+
+async def verify_browser(browser: Browser, executable: str) -> None:
+    session = await browser.new_browser_cdp_session()
+    try:
+        processes = (await session.send("SystemInfo.getProcessInfo"))["processInfo"]
+        pids = [p["id"] for p in processes if p["type"] == "browser"]
+        if len(pids) != 1 or not isinstance(pids[0], int) or pids[0] <= 0:
+            raise IsolationError("Cannot identify the Chromium browser process")
+        verify_process(pids[0], executable)
+    finally:
+        await session.detach()
+
+    # No untrusted document has been opened. Inspect Chromium's own runtime
+    # sandbox report, in a disposable context, before returning the browser.
+    context = await browser.new_context(service_workers="block", accept_downloads=False)
+    try:
+        page = await context.new_page()
+        await page.goto("chrome://sandbox", timeout=STARTUP_TIMEOUT_MS)
+        report = await page.locator("body").inner_text(timeout=STARTUP_TIMEOUT_MS)
+        verify_sandbox_report(report)
+    finally:
+        await context.close()
+
+
+@asynccontextmanager
+async def isolated_browser(playwright: Playwright, *, launcher: str | None = None):
+    """Launch and attest a browser before handing it to the request mediator.
+
+    The launcher is trusted deployment configuration, never page-derived.
+    It must exec the pinned full Chromium executable inside its dedicated
+    namespace with the inherited Playwright pipe intact. No privilege setup
+    or fallback launch is performed here. The caller owns the Playwright
+    context and must install request mediation before navigating to a site.
+    """
+    path = configured_launcher(launcher)
+    executable = playwright.chromium.executable_path
+    if not Path(executable).is_file():
+        raise IsolationError("Install the pinned Chromium with python -m playwright install chromium")
+    browser = None
+    try:
+        try:
+            async with asyncio.timeout(STARTUP_TIMEOUT_MS / 1000):
+                browser = await playwright.chromium.launch(
+                    executable_path=path, headless=True, chromium_sandbox=True,
+                    timeout=STARTUP_TIMEOUT_MS,
+                )
+                await verify_browser(browser, executable)
+        except IsolationError:
+            raise
+        except Exception:
+            raise IsolationError("Chromium isolation startup failed; check the provisioned launcher and sandbox") from None
+        yield browser
+    finally:
+        if browser is not None:
+            await browser.close()

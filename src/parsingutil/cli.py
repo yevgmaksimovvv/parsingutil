@@ -9,15 +9,14 @@ from .persistence import PersistenceError
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Collect JavaScript-rendered website content into local datasets",
-        epilog="Requires a provisioned Linux Chromium launcher (PARSINGUTIL_CHROMIUM_LAUNCHER).")
+    parser = argparse.ArgumentParser(description="Collect website content into local datasets")
     parser.add_argument("--base-url", "-u", required=True, help="Starting HTTP(S) URL")
     parser.add_argument("--site-code", "-s", help="Dataset name (defaults to domain)")
     parser.add_argument("--max-pages", "-m", type=int, default=50,
                         help=f"Maximum considered pages (1–{MAX_PAGES})")
     parser.add_argument("--content-format", "-f", choices=["filtered-md", "raw-md", "html"],
                         default="filtered-md")
-    parser.add_argument("--page-timeout", type=int, default=60, help="Page acquisition/render timeout in seconds (1–300)")
+    parser.add_argument("--page-timeout", type=int, default=60, help="Page timeout in seconds (1–300)")
     parser.add_argument("--ignore-robots", action="store_true",
                         help="Disable robots.txt checks; only for sites you are authorized to crawl")
     parser.add_argument("--allow-local", action="store_true",

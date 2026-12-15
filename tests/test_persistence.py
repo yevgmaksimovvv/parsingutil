@@ -363,19 +363,11 @@ def test_coordinator_counts_failed_persistence(tmp_path, monkeypatch):
 
     instance = coordinator.SiteCrawler(URL, "fixture", 2, str(tmp_path), "raw-md", 10000, True)
 
-    from contextlib import asynccontextmanager
-
-    async def check_robots(*args, **kwargs):
+    async def check_robots(*args):
         pass
 
-    async def render(*args, **kwargs):
-        return SimpleNamespace(url=URL, status=200, headers={},
-                               html="<p>Data</p><a href='/other'>other</a>",
-                               blocked_resources=0, observations={}, background_skipped=0)
-
-    @asynccontextmanager
-    async def open_renderer(*args):
-        yield SimpleNamespace(render=render)
+    async def fetch(*args):
+        return SimpleNamespace(url=URL, status=200, headers={}, html="<p>Data</p>")
 
     async def extract(*args):
         return SimpleNamespace(success=True, status_code=200, markdown="# Data",
@@ -385,7 +377,7 @@ def test_coordinator_counts_failed_persistence(tmp_path, monkeypatch):
         raise storage.PersistenceError("disk full")
 
     monkeypatch.setattr(coordinator.HTTPFetcher, "check_robots", check_robots)
-    monkeypatch.setattr(coordinator, "open_renderer", open_renderer)
+    monkeypatch.setattr(coordinator.HTTPFetcher, "fetch", fetch)
     monkeypatch.setattr(coordinator.HTMLExtractor, "extract", extract)
     monkeypatch.setattr(coordinator, "persist_page", fail)
     asyncio.run(instance.crawl())

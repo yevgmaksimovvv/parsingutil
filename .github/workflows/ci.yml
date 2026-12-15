@@ -29,17 +29,15 @@ jobs:
       - name: Compile and check CLI
         run: |
           python -m compileall -q src crawler.py
-          python -c "import parsingutil.cli, parsingutil.coordinator, parsingutil.urls, parsingutil.adapter, parsingutil.isolation, parsingutil.cdp, parsingutil.renderer, parsingutil.extraction, parsingutil.persistence"
+          python -c "import parsingutil.cli, parsingutil.coordinator, parsingutil.urls, parsingutil.adapter, parsingutil.isolation, parsingutil.cdp, parsingutil.extraction, parsingutil.persistence"
           python crawler.py --help
           parsingutil --help
       - name: Offline unit tests
         run: python -m pytest -vv -m 'not browser and not integration'
+      - name: Local HTTP integration
+        run: python -m pytest -vv -m integration
       - name: Install browser
         run: python -m playwright install --with-deps chromium
-      - name: Local HTTP and product renderer integration
-        env:
-          PARSINGUTIL_TEST_PROVISION: '1'
-        run: python -m pytest -vv -m integration
       - name: Chromium redirect boundary regression
         run: python -m pytest -vv -m browser
       - name: Build package and inspect distributions
@@ -50,7 +48,7 @@ jobs:
           import zipfile
           from pathlib import Path
           wheel, = Path("dist").glob("*.whl")
-          expected = {"__init__.py", "cli.py", "coordinator.py", "urls.py", "adapter.py", "extraction.py", "persistence.py", "isolation.py", "cdp.py", "renderer.py"}
+          expected = {"__init__.py", "cli.py", "coordinator.py", "urls.py", "adapter.py", "extraction.py", "persistence.py", "isolation.py", "cdp.py"}
           with zipfile.ZipFile(wheel) as archive:
               names = archive.namelist()
               assert {n.removeprefix("parsingutil/") for n in names if n.startswith("parsingutil/")} == expected, names
@@ -66,7 +64,6 @@ jobs:
           wheel="$(realpath dist/*.whl)"
           lock="$(realpath requirements/dev-${{ matrix.python-version }}.txt)"
           shim="$(realpath crawler.py)"
-          test_file="$(realpath tests/test_renderer_tls.py)"
           clean_dir="$(mktemp -d)"
           cd "$clean_dir"
           python -m venv venv
@@ -77,4 +74,3 @@ jobs:
           python -c "import parsingutil; print(parsingutil.__file__)"
           parsingutil --help
           python "$shim" --help
-          PARSINGUTIL_TEST_PROVISION=1 PARSINGUTIL_VERIFY_WHEEL=1 PYTHONPATH= python -m pytest -c /dev/null -q "$test_file" -k test_installed_wheel_renders_javascript

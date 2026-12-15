@@ -2,8 +2,8 @@
 
 Collect website pages into local Markdown or HTML datasets with source metadata.
 The crawler follows discovered internal links in breadth-first order, using
-a sandboxed Chromium renderer, a guarded HTTP transport and Crawl4AI for
-HTML extraction. JavaScript rendering is the default acquisition path.
+a guarded HTTP transport and Crawl4AI for HTML extraction. The current
+acquisition implementation does not execute JavaScript or fetch subresources.
 
 ## Installation
 
@@ -20,21 +20,18 @@ CI targets Ubuntu 24.04; other operating systems are not verified. The legacy
 `python crawler.py` command works after package installation, as does
 `pip install -r requirements.txt`.
 
-## Renderer isolation
+## Renderer isolation (development)
 
-Live acquisition requires a non-root Linux process and an
+The isolation startup component requires a non-root Linux process and an
 explicitly provisioned executable specified by the absolute path in
 `PARSINGUTIL_CHROMIUM_LAUNCHER`. The trusted launcher must exec the pinned
-full Chromium binary with its inherited CDP pipe (file descriptors 3 and 4), in a
+full Chromium binary with its inherited Playwright debugging pipe, in a
 separate network namespace containing only loopback and no external routes.
 Install the pinned browser with `python -m playwright install chromium`.
 The application does not provision privileged namespaces or change security
 policies. Startup checks the actual browser PID, executable, UID, capabilities,
-namespace and Chromium sandbox report. Startup fails closed with a nonzero
-status if the boundary cannot be established. There is no static fallback or
-host-network browser. Other operating systems are unsupported for acquisition.
-The deployment launcher is administrator-provisioned or rootless; it must not
-require the installed product to change host security policies or invoke sudo.
+namespace and Chromium sandbox report. This component is not yet connected
+to the crawl coordinator; the current CLI acquisition behavior is unchanged.
 
 ## Usage
 
@@ -71,36 +68,18 @@ recommendation), and fails closed on network errors, 5xx, 401, 403 and 429. Othe
 responses mean robots is unavailable. Requests are sequential with at least
 one second between starts per origin. 429 and 5xx permit one retry, respecting
 Retry-After up to 30 seconds; longer or invalid delays end the attempt. Robots
-and page acquisition/render each have a bounded timeout. Each redirect chain
-has at most five hops. The renderer intercepts same-origin GET/HEAD document,
-frame and resource requests before transmission; cross-origin requests and
-unsupported methods are blocked. Bodies are bounded to 10 MiB (512 KiB for
-robots); per-page budgets are 128 upstream attempts and 64 MiB, and the run
-is bounded to 20,000 attempts, 512 MiB and one hour. The renderer bounds paused
-requests and target tasks (32), intercepted events (256 per page) and total
-protocol events (4096 per page). The unsolicited default favicon request is
-blocked as browser UI background work and counted separately; explicit
-page requests for the same resource still follow normal policy. Chromium
-has no direct upstream network access. The parent broker validates TLS; only
-identity encoding and HTML document responses are supported.
+and page acquisition each have a separate timeout. Pages follow at most five
+redirects; response bodies are bounded to 10 MiB (512 KiB for robots), and
+only identity encoding and HTML page responses are accepted. No browser,
+subresources or JavaScript navigation are executed by this acquisition path.
 HTTP caching is bypassed; intermediaries can still ignore cache directives.
 
 Exit status 2 means invalid CLI arguments; 1 means a failed page/policy or
 no persisted pages; 0 means at least one successful persistence and no errors.
 The page limit counts considered URLs, including robots skips, not HTTP
 requests. Attempted counts page fetches started; persisted includes unchanged
-pages; robots skips, duplicate discoveries, pending links and queue-limit skips
-are reported separately, alongside complete and degraded renders, policy
-blocks and run failures. A configured page/queue limit is not a failure.
-Fresh browser contexts have no persistent credentials; cookies, service
-workers, WebSocket, WebRTC, worker targets, downloads and unsupported channels
-are blocked or unavailable. The broker forwards a bounded set of content-negotiation and same-origin
-request headers, never browser credentials or arbitrary headers. Range
-requests and partial responses are unsupported.
-A completed DOM is sampled after load and a bounded quiet interval. Arbitrarily
-late asynchronous content is not guaranteed. Degraded renders are explicitly
-counted and are not persisted while the legacy metadata envelope cannot label
-partial output; failed renders preserve existing artifacts.
+pages; robots skips, duplicate final URLs, pending links and queue-limit skips
+are reported separately. A configured page/queue limit is not a failure.
 Storage uses the canonical requested URL, not the redirect destination. The
 validated final URL supplies source attribution and relative-link resolution.
 Distinct requested URLs reaching the same final page remain distinct. A
@@ -183,9 +162,9 @@ concurrent filesystem edits by external programs.
 
 ## Known limitations
 
-Actual extraction format and quality remain tracked in #7. Sites requiring
-third-party resources, authentication, cookies, unsupported browser channels,
-or rendering beyond the configured timeout may fail or be degraded.
+Actual extraction format and quality remain tracked in #7. The extraction-only path cannot recover
+client-rendered content; safe live browser networking requires a separately
+approved request-mediation architecture.
 Filtered Markdown can fall back to raw Markdown (and vice versa).
 A completed run does not guarantee complete dataset coverage.
 
@@ -200,9 +179,8 @@ python -m pip install -r requirements/dev-3.12.txt  # use dev-3.11.txt for Pytho
 python -m pip install --no-deps --no-build-isolation -e .
 python -m pip check
 python -m pytest -m "not browser and not integration"
-python -m playwright install chromium
-# Set PARSINGUTIL_CHROMIUM_LAUNCHER to an explicitly provisioned launcher.
 python -m pytest -m integration
+python -m playwright install chromium
 python -m pytest -m browser
 python -m build --no-isolation
 ```
@@ -210,10 +188,8 @@ python -m build --no-isolation
 The version-specific development locks pin the complete resolved runtime,
 test and build environment for Ubuntu 24.04. Install the matching lock in a
 fresh virtual environment. Update the locks together with dependency changes.
-The local integration tests exercise the real isolated Chromium renderer,
-guarded HTTP requests and Crawl4AI extraction. They opt into trusted local mode.
-GitHub Actions uses test-only namespace and exact-path AppArmor provisioning;
-production installation does not provision host security policies. The separate
-Chromium dependency test reproduces the route-handler redirect gap.
+The local integration tests exercise real HTTP requests and Crawl4AI extraction.
+They opt into trusted local mode; they do not prove browser mediation. The
+separate Chromium dependency test reproduces the route-handler redirect gap.
 See https://playwright.dev/python/docs/api/class-page#page-route.
 No release or publication is part of this package setup.

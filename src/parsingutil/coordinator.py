@@ -1,20 +1,17 @@
 """Sequential crawl orchestration and run statistics."""
 
-import asyncio
 import logging
 import os
 import time
 from collections import defaultdict, deque
 
-from .adapter import CrawlError, HTTPFetcher, HTMLExtractor, RobotsDenied, RequestBudget
-from .renderer import RenderFailure, open_renderer
+from .adapter import CrawlError, HTTPFetcher, HTMLExtractor, RobotsDenied
 from .urls import extract_links, origin, validate_seed
 from .extraction import extract_content, extract_title, format_page
 from .persistence import PersistenceError, resolve_site_code, prepare_output, load_dataset, persist_page
 
 MAX_PAGES = 10000
 MAX_PAGE_TIMEOUT_MS = 300000
-MAX_RUN_SECONDS = 3600
 
 
 def setup_logging(output_dir: str, site_code: str) -> logging.Logger:
@@ -83,9 +80,6 @@ class SiteCrawler:
             "links_found": 0, "links_added": 0, "queue_remaining": 0,
             "queue_limited": 0, "skipped_unchanged": 0,
             "skipped_by_robots": 0, "skipped_duplicate": 0,
-            "rendered_complete": 0, "rendered_degraded": 0, "policy_blocked": 0,
-            "background_skipped": 0,
-            "render_observations": defaultdict(int), "run_failed": 0, "renderer_failed": 0,
         }
         self.visited = set()
         self.queue = deque([self.base_url])
@@ -96,34 +90,19 @@ class SiteCrawler:
         self.stats["errors"][error_type] += 1
         self.logger.warning("Page %d failed: %s", self.stats["considered"], error_type)
 
-    async def _crawl_page(self, fetcher: HTTPFetcher, renderer, extractor: HTMLExtractor, url: str):
+    async def _crawl_page(self, fetcher: HTTPFetcher, extractor: HTMLExtractor, url: str):
         self.visited.add(url)
         self.stats["considered"] += 1
         try:
             try:
-                budget = RequestBudget()
-                await fetcher.check_robots(url, budget=budget)
+                await fetcher.check_robots(url)
             except RobotsDenied:
                 self.stats["skipped_by_robots"] += 1
                 return
             self.stats["attempted"] += 1
-            page = await renderer.render(
-                url, requested_url=self.requested_url if url == self.base_url else url,
-                budget=budget,
-            )
-            self.stats["policy_blocked"] += page.blocked_resources
-            self.stats["background_skipped"] += page.background_skipped
-            for reason, count in page.observations.items():
-                self.stats["render_observations"][reason] += count
-            if page.observations:
-                # The legacy artifact envelope cannot identify partial output.
-                # Preserve prior artifacts instead of persisting degraded HTML
-                # as complete. Issue #7 owns the versioned provenance envelope.
-                self.stats["rendered_degraded"] += 1
-                raise CrawlError("Degraded render not persisted")
-            self.stats["rendered_complete"] += 1
+            page = await fetcher.fetch(url)
             result = await extractor.extract(page)
-            links = extract_links(page, page.url, origin(self.base_url))
+            links = extract_links(result, page.url, origin(self.base_url))
             self.stats["links_found"] += len(links)
             for link in links:
                 if link in self.discovered:
@@ -155,19 +134,8 @@ class SiteCrawler:
         except PersistenceError:
             self.stats['persistence_failed'] += 1
             self._record_error('Persistence error')
-        except RenderFailure as error:
-            self.stats["policy_blocked"] += error.blocked_resources
-            self.stats["background_skipped"] += error.background_skipped
-            for reason, count in error.observations.items():
-                self.stats["render_observations"][reason] += count
-            if error.fatal:
-                self.stats["renderer_failed"] += 1
-            self._record_error(str(error))
         except CrawlError as error:
             self._record_error(str(error))
-        except asyncio.CancelledError:
-            self._record_error("Page cancelled")
-            raise
         except Exception as error:
             # Do not log exception messages: they may contain URL credentials,
             # query tokens or untrusted page content.
@@ -184,42 +152,23 @@ class SiteCrawler:
                 handler.close()
 
     async def _run_crawl(self) -> int:
-        try:
-            extractor = HTMLExtractor()
-            async with asyncio.timeout(MAX_RUN_SECONDS):
-                async with HTTPFetcher(
-                    self.base_url, self.page_timeout_ms, self.ignore_robots, self.allow_local
-                ) as fetcher:
-                    async with open_renderer(fetcher) as renderer:
-                        while self.queue and self.stats["considered"] < self.max_pages:
-                            await self._crawl_page(fetcher, renderer, extractor, self.queue.popleft())
-                            if self.stats["persistence_failed"] or self.stats["renderer_failed"]:
-                                break
-                            if (fetcher.run_budget.requests >= fetcher.run_budget.max_requests
-                                    or fetcher.run_budget.remaining == 0):
-                                self.stats["run_failed"] += 1
-                                self.logger.error("Run network budget exhausted")
-                                break
-        except (CrawlError, TimeoutError) as error:
-            self.stats["run_failed"] += 1
-            self.logger.error("Crawl stopped: %s", str(error) if isinstance(error, CrawlError) else "Run timeout")
-        except Exception as error:
-            self.stats["run_failed"] += 1
-            self.logger.error("Crawl initialization or cleanup failed: %s", type(error).__name__)
-        finally:
-            self.stats["end_time"] = time.monotonic()
-            self.stats["queue_remaining"] = len(self.queue)
-            for reason, count in sorted(self.stats["render_observations"].items()):
-                self.logger.info("Render observation: %s (%d)", reason, count)
-            print(
-                "Considered: {considered}; attempted: {attempted}; persisted: {persisted}; "
-                "failed: {failed}; robots skipped: {skipped_by_robots}; duplicates: {skipped_duplicate}; "
-                "unchanged: {skipped_unchanged}; pending: {queue_remaining}; "
-                "queue limit skips: {queue_limited}; complete renders: {rendered_complete}; "
-                "degraded renders: {rendered_degraded}; policy blocked: {policy_blocked}; "
-                "background skipped: {background_skipped}; run failures: {run_failed}".format(**self.stats)
-            )
-        return int(bool(self.stats["failed"] or self.stats["run_failed"] or not self.stats["success"]))
+        extractor = HTMLExtractor()
+        async with HTTPFetcher(
+            self.base_url, self.page_timeout_ms, self.ignore_robots, self.allow_local
+        ) as fetcher:
+            while self.queue and self.stats["considered"] < self.max_pages:
+                await self._crawl_page(fetcher, extractor, self.queue.popleft())
+                if self.stats['persistence_failed']:
+                    break
+        self.stats["end_time"] = time.monotonic()
+        self.stats["queue_remaining"] = len(self.queue)
+        print(
+            "Considered: {considered}; attempted: {attempted}; persisted: {persisted}; "
+            "failed: {failed}; robots skipped: {skipped_by_robots}; duplicates: {skipped_duplicate}; "
+            "unchanged: {skipped_unchanged}; pending: {queue_remaining}; "
+            "queue limit skips: {queue_limited}".format(**self.stats)
+        )
+        return int(bool(self.stats["failed"] or not self.stats["success"]))
 
 
 async def crawl_site(
