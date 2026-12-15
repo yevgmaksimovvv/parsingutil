@@ -76,3 +76,17 @@ def test_product_missing_isolation_stops_before_upstream(tmp_path, monkeypatch):
         assert crawler.stats["considered"] == 0
         assert crawler.stats["queue_remaining"] == 1
         assert not Path(crawler.registry_path).exists()
+
+
+def test_explicit_favicon_fetch_is_not_background(tmp_path):
+    html = b"""<html><body><main>Source content</main><script>
+    fetch('/favicon.ico').then(r => r.text()).then(text => {
+        document.querySelector('main').textContent = text;
+    });</script></body></html>"""
+    with site({"/robots.txt": ROBOTS, "/": (200, {"Content-Type": "text/html"}, html),
+               "/favicon.ico": (200, {"Content-Type": "text/plain"}, b"Explicit fetch content")}) as (seed, hits):
+        crawler, status = run_crawl(seed, tmp_path, max_pages=1)
+        assert status == 0
+        assert hits["/favicon.ico"] == 1
+        assert "Explicit fetch content" in Path(crawler.registry[seed]["path"]).read_text()
+        assert crawler.stats["background_skipped"] >= 1

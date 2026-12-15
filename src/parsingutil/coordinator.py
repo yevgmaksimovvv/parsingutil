@@ -84,6 +84,7 @@ class SiteCrawler:
             "queue_limited": 0, "skipped_unchanged": 0,
             "skipped_by_robots": 0, "skipped_duplicate": 0,
             "rendered_complete": 0, "rendered_degraded": 0, "policy_blocked": 0,
+            "background_skipped": 0,
             "render_observations": defaultdict(int), "run_failed": 0, "renderer_failed": 0,
         }
         self.visited = set()
@@ -111,6 +112,7 @@ class SiteCrawler:
                 budget=budget,
             )
             self.stats["policy_blocked"] += page.blocked_resources
+            self.stats["background_skipped"] += page.background_skipped
             for reason, count in page.observations.items():
                 self.stats["render_observations"][reason] += count
             if page.observations:
@@ -155,6 +157,7 @@ class SiteCrawler:
             self._record_error('Persistence error')
         except RenderFailure as error:
             self.stats["policy_blocked"] += error.blocked_resources
+            self.stats["background_skipped"] += error.background_skipped
             for reason, count in error.observations.items():
                 self.stats["render_observations"][reason] += count
             if error.fatal:
@@ -212,7 +215,7 @@ class SiteCrawler:
                 "unchanged: {skipped_unchanged}; pending: {queue_remaining}; "
                 "queue limit skips: {queue_limited}; complete renders: {rendered_complete}; "
                 "degraded renders: {rendered_degraded}; policy blocked: {policy_blocked}; "
-                "run failures: {run_failed}".format(**self.stats)
+                "background skipped: {background_skipped}; run failures: {run_failed}".format(**self.stats)
             )
         return int(bool(self.stats["failed"] or self.stats["run_failed"] or not self.stats["success"]))
 

@@ -77,7 +77,10 @@ frame and resource requests before transmission; cross-origin requests and
 unsupported methods are blocked. Bodies are bounded to 10 MiB (512 KiB for
 robots); per-page budgets are 128 upstream attempts and 64 MiB, and the run
 is bounded to 20,000 attempts, 512 MiB and one hour. The renderer bounds paused
-requests and target tasks (32) and intercepted events (256 per page). Chromium
+requests and target tasks (32), intercepted events (256 per page) and total
+protocol events (4096 per page). The unsolicited default favicon request is
+blocked as browser UI background work and counted separately; explicit
+page requests for the same resource still follow normal policy. Chromium
 has no direct upstream network access. The parent broker validates TLS; only
 identity encoding and HTML document responses are supported.
 HTTP caching is bypassed; intermediaries can still ignore cache directives.

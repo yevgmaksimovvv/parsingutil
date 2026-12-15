@@ -371,7 +371,7 @@ def test_coordinator_counts_failed_persistence(tmp_path, monkeypatch):
     async def render(*args, **kwargs):
         return SimpleNamespace(url=URL, status=200, headers={},
                                html="<p>Data</p><a href='/other'>other</a>",
-                               blocked_resources=0, observations={})
+                               blocked_resources=0, observations={}, background_skipped=0)
 
     @asynccontextmanager
     async def open_renderer(*args):

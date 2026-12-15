@@ -170,6 +170,8 @@ class HTTPFetcher:
             due = max(self.last_request.get(key, float("-inf")) + MIN_REQUEST_INTERVAL,
                       self.next_allowed.get(key, float("-inf")))
             await asyncio.sleep(max(0, due - clock.time()))
+            if any(item.requests >= item.max_requests for item in budgets):
+                raise BudgetExceeded("Request budget exceeded")
             for item in budgets:
                 item.reserve()
             self.last_request[key] = clock.time()
@@ -210,7 +212,9 @@ class HTTPFetcher:
                             break
                         chunks.extend(chunk)
                         for item in budgets:
-                            item.charge(len(chunk))
+                            item.received += len(chunk)
+                        if any(item.received > item.max_bytes for item in budgets):
+                            raise BudgetExceeded("Response byte budget exceeded")
                         if len(chunks) > allowed:
                             raise BudgetExceeded("Response too large")
                     return HTTPResponse(status, headers, bytes(chunks), response.charset, items)

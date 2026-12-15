@@ -414,6 +414,8 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                 assert "Rendered by JavaScript" in rendered.html
                                 assert "Link created by JavaScript" in rendered.html
                                 assert not rendered.observations
+                                assert rendered.background_skipped >= 1
+                                assert hits["/favicon.ico"] == 0
                                 with pytest.raises(RenderFailure):
                                     await renderer.render(seed + "escape")
                                 assert outside_hits["/forbidden"] == 0

@@ -17,6 +17,7 @@ from .urls import CRAWLER_USER_AGENT, normalize_url_for_deep_crawl
 
 MAX_PAUSED = 32
 MAX_EVENTS = 256
+MAX_PROTOCOL_EVENTS = 4096
 QUIET_SECONDS = 0.25
 BINDING = "__parsingutilBlockedChannel"
 POLICY_SCRIPT = """
@@ -51,14 +52,16 @@ class RenderedPage(FetchedPage):
     canonical_requested_url: str
     blocked_resources: int
     observations: dict[str, int]
+    background_skipped: int = 0
 
 
 class RenderFailure(CrawlError):
-    def __init__(self, reason, *, blocked_resources=0, observations=None, fatal=False):
+    def __init__(self, reason, *, blocked_resources=0, observations=None, fatal=False, background_skipped=0):
         super().__init__(reason)
         self.blocked_resources = blocked_resources
         self.observations = dict(observations or {})
         self.fatal = fatal
+        self.background_skipped = background_skipped
 
 
 class _PageState:
@@ -71,6 +74,7 @@ class _PageState:
         self.session = None
         self.frame = None
         self.sessions = set()
+        self.target_ids = set()
         self.ready = asyncio.Event()
         self.abort = asyncio.Event()
         self.error = None
@@ -81,6 +85,8 @@ class _PageState:
         self.inflight = set()
         self.denied_network = set()
         self.events = 0
+        self.protocol_events = 0
+        self.background_skipped = 0
         self.main_started = False
         self.document = None
         self.observations = Counter()
@@ -105,7 +111,7 @@ class _PageState:
         return RenderFailure(
             reason or self.error or "Rendering failed",
             blocked_resources=self.blocked, observations=self.observations,
-            fatal=self.fatal,
+            fatal=self.fatal, background_skipped=self.background_skipped,
         )
 
     def spawn(self, coroutine):
@@ -161,7 +167,8 @@ class ChromiumRenderer:
         # page/iframe sessions below recursively attach their related targets.
         await self.pipe.send("Target.setAutoAttach", {
             "autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True,
-            "filter": [{"type": "page"}, {"exclude": True}],
+            "filter": [{"type": "browser", "exclude": True},
+                       {"type": "tab", "exclude": True}, {}],
         })
 
     def _event(self, message):
@@ -174,7 +181,11 @@ class ChromiumRenderer:
                 # Never resume a target outside the current controlled context.
                 self.broken = True
             return
-        if state.closing:
+        if state.closing or state.abort.is_set():
+            return
+        state.protocol_events += 1
+        if state.protocol_events > MAX_PROTOCOL_EVENTS:
+            state.fail("Browser protocol event budget exceeded")
             return
         if method == "Target.attachedToTarget":
             state.spawn(self._attach(state, params, sid))
@@ -228,6 +239,12 @@ class ChromiumRenderer:
         info = params["targetInfo"]
         sid = params["sessionId"]
         kind = info["type"]
+        target = info["targetId"]
+        if target in state.target_ids:
+            # A related target can be reported by the root and its parent.
+            # Only the first session mediates it; never resume the duplicate.
+            return
+        state.target_ids.add(target)
         if not params["waitingForDebugger"]:
             state.fail("Chromium target was not paused before execution", fatal=True)
             return
@@ -238,7 +255,9 @@ class ChromiumRenderer:
                 return
             state.session = sid
             state.target = info["targetId"]
-        elif kind != "iframe" or parent not in state.sessions:
+        elif kind != "iframe" or (
+            parent not in state.sessions and info.get("browserContextId") != state.context
+        ):
             # Unsupported targets are never resumed. Context disposal closes them.
             state.note("Unsupported browser target blocked", blocked=True)
             return
@@ -278,6 +297,20 @@ class ChromiumRenderer:
         main = (sid == state.session and event["resourceType"] == "Document"
                 and event["frameId"] == state.frame)
         try:
+            # Chromium requests the default favicon for browser UI even when
+            # the document never references it. It is not DOM content. Deny
+            # only this exact unsolicited Other request before transmission;
+            # explicit Fetch/XHR/Image requests for the same URL are mediated.
+            if (event["resourceType"] == "Other" and method == "GET"
+                    and url == self.fetcher.base_origin + "/favicon.ico"):
+                state.background_skipped += 1
+                network_id = event.get("networkId")
+                if network_id:
+                    state.denied_network.add((sid, network_id))
+                await self.pipe.send("Fetch.failRequest", {
+                    "requestId": rid, "errorReason": "BlockedByClient",
+                }, session=sid)
+                return
             if "responseStatusCode" in event or "responseErrorReason" in event:
                 raise CrawlError("Unexpected response-stage interception")
             if request.get("hasPostData") or request.get("postData"):
@@ -319,6 +352,8 @@ class ChromiumRenderer:
             }, session=sid)
         except CDPError:
             state.fail("Chromium request mediation failed", fatal=True)
+        except TimeoutError:
+            state.fail("Page timeout")
         except BudgetExceeded as error:
             state.note("Network budget exhausted")
             state.fail(str(error))
@@ -391,7 +426,7 @@ class ChromiumRenderer:
                 raise state.failure("Empty or oversized rendered document")
             return RenderedPage(
                 final, status, headers, html, state.requested, state.url,
-                state.blocked, dict(state.observations),
+                state.blocked, dict(state.observations), state.background_skipped,
             )
 
     async def render(self, url: str, *, requested_url: str | None = None,
