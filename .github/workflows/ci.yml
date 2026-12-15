@@ -66,6 +66,7 @@ jobs:
           wheel="$(realpath dist/*.whl)"
           lock="$(realpath requirements/dev-${{ matrix.python-version }}.txt)"
           shim="$(realpath crawler.py)"
+          test_file="$(realpath tests/test_renderer_tls.py)"
           clean_dir="$(mktemp -d)"
           cd "$clean_dir"
           python -m venv venv
@@ -76,3 +77,4 @@ jobs:
           python -c "import parsingutil; print(parsingutil.__file__)"
           parsingutil --help
           python "$shim" --help
+          PARSINGUTIL_TEST_PROVISION=1 PARSINGUTIL_VERIFY_WHEEL=1 PYTHONPATH= python -m pytest -c /dev/null -q "$test_file" -k test_installed_wheel_renders_javascript

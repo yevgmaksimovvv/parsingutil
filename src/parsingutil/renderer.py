@@ -311,6 +311,8 @@ class ChromiumRenderer:
                     "requestId": rid, "errorReason": "BlockedByClient",
                 }, session=sid)
                 return
+            if event["resourceType"] in {"Prefetch", "Ping", "WebSocket"}:
+                raise CrawlError("Speculative or alternate resource blocked")
             if "responseStatusCode" in event or "responseErrorReason" in event:
                 raise CrawlError("Unexpected response-stage interception")
             if request.get("hasPostData") or request.get("postData"):
@@ -331,6 +333,8 @@ class ChromiumRenderer:
             if url in seen or len(seen) > MAX_REDIRECTS:
                 raise CrawlError("Redirect loop or limit")
             response = await self.fetcher.broker_request(url, method, state.budget)
+            if response.headers.get('content-disposition', '').split(';', 1)[0].strip().lower() == 'attachment':
+                raise CrawlError('Download blocked')
             if response.status in REDIRECTS:
                 if len(seen) >= MAX_REDIRECTS:
                     raise CrawlError("Redirect limit")
@@ -353,7 +357,7 @@ class ChromiumRenderer:
         except CDPError:
             state.fail("Chromium request mediation failed", fatal=True)
         except TimeoutError:
-            state.fail("Page timeout")
+            state.fail("Page timeout", fatal=True)
         except BudgetExceeded as error:
             state.note("Network budget exhausted")
             state.fail(str(error))
@@ -362,6 +366,8 @@ class ChromiumRenderer:
             blocked = ("blocked" in reason.lower() or "disallow" in reason.lower()
                        or "outside" in reason.lower() or "mismatch" in reason.lower())
             state.note(reason, blocked=blocked)
+            if reason == 'Network error':
+                state.fail(reason, fatal=True)
             if main:
                 state.fail(reason)
             network_id = event.get("networkId")
@@ -449,7 +455,8 @@ class ChromiumRenderer:
                         raise state.failure()
                     return await work
             except TimeoutError:
-                raise state.failure("Page timeout") from None
+                state.fail("Page timeout", fatal=True)
+                raise state.failure() from None
             except CDPError:
                 state.fail("Chromium command failed", fatal=True)
                 raise state.failure() from None

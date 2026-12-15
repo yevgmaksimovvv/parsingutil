@@ -19,7 +19,7 @@ from parsingutil.adapter import HTTPFetcher, _retry_delay
 
 
 @contextmanager
-def site(responses):
+def site(responses, *, tls_context=None):
     hits = Counter()
 
     class Handler(BaseHTTPRequestHandler):
@@ -28,6 +28,9 @@ def site(responses):
 
         def do_HEAD(self):
             self.reply(send_body=False)
+
+        def do_POST(self):
+            self.reply(send_body=True)
 
         def reply(self, send_body):
             hits[self.path] += 1
@@ -47,10 +50,13 @@ def site(responses):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if tls_context is not None:
+        server.socket = tls_context.wrap_socket(server.socket, server_side=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}/", hits
+        scheme = "https" if tls_context is not None else "http"
+        yield f"{scheme}://127.0.0.1:{server.server_port}/", hits
     finally:
         server.shutdown()
         thread.join()
@@ -190,17 +196,19 @@ Allow: /other
     (404, b"", 0, 1),
     (503, b"", 1, 0),
     (403, b"", 1, 0),
+    (401, b"", 1, 0),
+    (429, b"", 1, 0),
 ])
 def test_robots_status(tmp_path, robots_status, robots_body, expected_status, expected_hits):
     with site({"/robots.txt": (robots_status, {}, robots_body), "/": OK}) as (url, hits):
         crawler, status = run_crawl(url, tmp_path)
         assert status == expected_status
         assert hits["/"] == expected_hits
-        assert hits["/robots.txt"] == (2 if robots_status == 503 else 1)
+        assert hits["/robots.txt"] == (2 if robots_status in (429, 503) else 1)
         if robots_status == 200:
             assert crawler.stats["skipped_by_robots"] == 1
             assert crawler.stats["attempted"] == 0
-        elif robots_status in (503, 403):
+        elif robots_status in (503, 403, 401, 429):
             assert crawler.stats["failed"] == 1
             assert crawler.stats["attempted"] == 0
 

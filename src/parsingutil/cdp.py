@@ -128,8 +128,16 @@ class CDPPipe:
                 async with asyncio.timeout(5):
                     await self.process.wait()
         finally:
-            self.reader.cancel()
-            await asyncio.gather(self.reader, return_exceptions=True)
+            # Even if the browser leader exited or cleanup was cancelled, no
+            # descendant may outlive this dedicated process group.
+            with suppress(ProcessLookupError):
+                os.killpg(self.process.pid, signal.SIGKILL)
+            try:
+                async with asyncio.timeout(5):
+                    await self.process.wait()
+            finally:
+                self.reader.cancel()
+                await asyncio.gather(self.reader, return_exceptions=True)
 
 
 async def _verify(pipe: CDPPipe, executable: str):

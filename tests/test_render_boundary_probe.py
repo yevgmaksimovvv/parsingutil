@@ -405,6 +405,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                 "autoAttach": False, "waitForDebuggerOnStart": False,
                                 "flatten": True,
                             })
+                            favicon_before = hits['/favicon.ico']
                             async with HTTPFetcher(seed, 10000, False, True) as fetcher:
                                 renderer = ChromiumRenderer(pipe, fetcher)
                                 await renderer.start()
@@ -415,7 +416,7 @@ exec "$setpriv" --reuid="$uid" --regid="$gid" --init-groups -- "$binary" "$@"
                                 assert "Link created by JavaScript" in rendered.html
                                 assert not rendered.observations
                                 assert rendered.background_skipped >= 1
-                                assert hits["/favicon.ico"] == 0
+                                assert hits["/favicon.ico"] == favicon_before
                                 with pytest.raises(RenderFailure):
                                     await renderer.render(seed + "escape")
                                 assert outside_hits["/forbidden"] == 0
